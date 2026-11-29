@@ -23,17 +23,17 @@ router = APIRouter(prefix="/runs", tags=["runs"])
     },
 )
 async def create_run(
-    linkedin_url: Annotated[str | None, Form()] = None,
     resume_file: Annotated[UploadFile | None, File()] = None,
+    candidate_id: Annotated[str | None, Form()] = None,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> RunResponse:
-    """Submit either a LinkedIn URL or a PDF resume to initialize a pending research run."""
+    """Upload a PDF resume to initialize a pending research run (or replace the resume on an existing candidate)."""
     run = await create_research_run(
         db,
         settings,
-        linkedin_url=linkedin_url,
         resume_file=resume_file,
+        candidate_id=candidate_id,
     )
     return to_run_response(run)
 

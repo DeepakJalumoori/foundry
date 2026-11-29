@@ -23,7 +23,9 @@ import {
   getMatchingRunResults,
   getOutreachDraftEvidence,
   getOutreachDraftVersions,
+  humanizeApiError,
   listOutreachDrafts,
+  regenerateOutreachDraft,
   reviewOutreachDraft,
   updateOutreachDraft,
   type CompanyFounderItem,
@@ -80,6 +82,7 @@ export function OutreachWorkspacePanel({
   const [loadingDrafts, setLoadingDrafts] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [mutating, setMutating] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
@@ -153,8 +156,8 @@ export function OutreachWorkspacePanel({
     } catch (err) {
       setErrorMessage(
         err instanceof ApiRequestError
-          ? `${err.code}: ${err.message}`
-          : "Unable to load matching run results from backend.",
+          ? humanizeApiError(err.code, err.message)
+          : "Could not load startup matches right now. Please try again.",
       );
     } finally {
       setLoadingMatches(false);
@@ -238,7 +241,7 @@ export function OutreachWorkspacePanel({
     const selectedMatch = matches.find((m) => m.match_id === selectedMatchId);
     if (!selectedMatch || !selectedFounderId || !candidateIdInput.trim()) {
       setErrorMessage(
-        "Candidate ID, matching run, match result, and founder are required.",
+        "Select a startup match and founder after running discovery to draft an email.",
       );
       return;
     }
@@ -314,11 +317,45 @@ export function OutreachWorkspacePanel({
     } catch (err) {
       setErrorMessage(
         err instanceof ApiRequestError
-          ? `${err.code}: ${err.message}`
+          ? humanizeApiError(err.code, err.message)
           : `Failed to ${action} draft.`,
       );
     } finally {
       setMutating(false);
+    }
+  };
+
+  const handleRegenerate = async () => {
+    if (!activeDraft) return;
+    setMutating(true);
+    setErrorMessage(null);
+    setFeedbackMessage(null);
+    try {
+      const fresh = await regenerateOutreachDraft(activeDraft.id);
+      await loadDraftDetails(fresh);
+      await refreshSavedDrafts();
+      setFeedbackMessage("Generated a fresh outreach draft.");
+    } catch (err) {
+      setErrorMessage(
+        err instanceof ApiRequestError
+          ? humanizeApiError(err.code, err.message)
+          : "Failed to regenerate outreach draft.",
+      );
+    } finally {
+      setMutating(false);
+    }
+  };
+
+  const handleCopyDraft = async () => {
+    if (!activeDraft) return;
+    const text = `Subject: ${subject}\n\n${body}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setFeedbackMessage("Draft copied to clipboard for manual sending.");
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setErrorMessage("Could not copy to clipboard.");
     }
   };
 
@@ -330,22 +367,20 @@ export function OutreachWorkspacePanel({
       <CardHeader className="border-b border-border pb-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <CardTitle className="text-[18px]">
-              Founder Outreach Workspace (Backend API)
-            </CardTitle>
+            <CardTitle className="text-[18px]">Founder Outreach</CardTitle>
             <CardDescription className="mt-1">
-              Generate evidence-grounded drafts from a completed matching run,
-              inspect supporting evidence, edit, and mark reviewed or approved.
+              Draft personalized, evidence-backed emails for founders. Review,
+              edit, and approve before sending manually.
             </CardDescription>
           </div>
-          <Badge variant="neutral">No auto-send</Badge>
+          <Badge variant="neutral">Manual send only</Badge>
         </div>
       </CardHeader>
 
       <CardContent className="grid gap-5 pt-5">
         {errorMessage && (
           <ErrorState
-            title="Outreach action failed"
+            title="Could not complete outreach action"
             description={errorMessage}
           />
         )}
@@ -355,35 +390,46 @@ export function OutreachWorkspacePanel({
           </p>
         )}
 
-        {/* Run & match selection */}
+        {/* Startup & founder selection */}
         <div className="grid gap-3 rounded-[var(--radius-control)] border border-border p-4">
-          <div className="grid gap-3 sm:grid-cols-3">
-            <Input
-              id="outreach-candidate-id"
-              name="candidate_id"
-              label="Candidate ID"
-              placeholder="UUID from /api/runs"
-              value={candidateIdInput}
-              onChange={(e) => setCandidateIdInput(e.target.value)}
-            />
-            <Input
-              id="outreach-matching-run-id"
-              name="matching_run_id"
-              label="Matching Run ID"
-              placeholder="UUID from /api/matching-runs"
-              value={matchingRunIdInput}
-              onChange={(e) => setMatchingRunIdInput(e.target.value)}
-            />
-            <div className="flex items-end">
-              <Button
-                variant="secondary"
-                onClick={handleLoadRun}
-                disabled={loadingMatches || !matchingRunIdInput.trim()}
-              >
-                {loadingMatches ? "Loading..." : "Load matching results"}
-              </Button>
+          {matches.length === 0 && !loadingMatches && (
+            <p className="text-[13px] text-muted">
+              Complete startup discovery first to select a company and founder
+              for outreach.
+            </p>
+          )}
+          <details className="text-[12px] text-muted">
+            <summary className="cursor-pointer font-medium hover:text-foreground">
+              Advanced: load a different discovery run
+            </summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <Input
+                id="outreach-candidate-id"
+                name="candidate_id"
+                label="Profile reference"
+                placeholder="Profile reference"
+                value={candidateIdInput}
+                onChange={(e) => setCandidateIdInput(e.target.value)}
+              />
+              <Input
+                id="outreach-matching-run-id"
+                name="matching_run_id"
+                label="Discovery reference"
+                placeholder="Discovery reference"
+                value={matchingRunIdInput}
+                onChange={(e) => setMatchingRunIdInput(e.target.value)}
+              />
+              <div className="flex items-end">
+                <Button
+                  variant="secondary"
+                  onClick={handleLoadRun}
+                  disabled={loadingMatches || !matchingRunIdInput.trim()}
+                >
+                  {loadingMatches ? "Loading..." : "Load matches"}
+                </Button>
+              </div>
             </div>
-          </div>
+          </details>
 
           {matches.length > 0 && (
             <div className="grid gap-3 border-t border-border pt-3 sm:grid-cols-3">
@@ -473,7 +519,7 @@ export function OutreachWorkspacePanel({
           {savedDrafts.length === 0 ? (
             <EmptyState
               title="No saved outreach drafts"
-              description="Load a completed matching run above to generate a draft, or connect the backend API."
+              description="Run startup discovery first, then select a company and founder to generate an email draft."
             />
           ) : (
             <div className="flex flex-wrap gap-2">
@@ -503,7 +549,7 @@ export function OutreachWorkspacePanel({
                   Intent: {activeDraft.outreach_intent}
                 </Badge>
                 <Badge variant={activeDraft.data_origin === "demo" ? "warning" : "success"}>
-                  Origin: {activeDraft.data_origin} ({activeDraft.generation_provider})
+                  {activeDraft.data_origin === "demo" ? "Sample draft" : "AI-drafted"}
                 </Badge>
                 <Badge variant="neutral">v{activeDraft.version}</Badge>
               </div>
@@ -548,6 +594,22 @@ export function OutreachWorkspacePanel({
                 Approval marks this draft ready for your manual use. Foundry never sends emails automatically.
               </p>
               <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void handleCopyDraft()}
+                  disabled={mutating}
+                >
+                  {copied ? "Copied" : "Copy draft"}
+                </Button>
+                <Button
+                  variant="tertiary"
+                  size="sm"
+                  onClick={() => void handleRegenerate()}
+                  disabled={mutating}
+                >
+                  Regenerate
+                </Button>
                 {isEditable && (
                   <Button
                     variant="secondary"

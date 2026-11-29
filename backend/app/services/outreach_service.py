@@ -501,3 +501,29 @@ def get_outreach_draft_versions(db: Session, draft_id: str) -> OutreachDraftVers
             for row in rows
         ],
     )
+
+
+def regenerate_outreach_draft(
+    db: Session,
+    settings: Settings,
+    draft_id: str,
+    *,
+    llm_provider: LLMProvider | None = None,
+) -> OutreachDraftResponse:
+    """Archive an existing draft if active and generate a fresh grounded draft for the same match & founder."""
+    existing = db.get(OutreachDraft, draft_id)
+    if existing is None:
+        raise OutreachDraftNotFoundError()
+
+    if existing.status != "archived":
+        archive_outreach_draft(db, draft_id)
+
+    req = OutreachDraftCreateRequest(
+        candidate_id=existing.candidate_id,
+        matching_run_id=existing.matching_run_id,
+        match_result_id=existing.match_result_id,
+        company_id=existing.company_id,
+        founder_id=existing.founder_id,
+        outreach_intent=existing.outreach_intent,  # type: ignore[arg-type]
+    )
+    return generate_outreach_draft(db, settings, req, llm_provider=llm_provider)

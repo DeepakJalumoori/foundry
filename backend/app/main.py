@@ -11,6 +11,7 @@ from app.api.routes import (
     outreach_router,
     runs_router,
     sources_router,
+    workspace_router,
 )
 from app.core.config import get_settings
 from app.providers.llm import LLMProviderError
@@ -251,6 +252,7 @@ def create_app() -> FastAPI:
     app.include_router(companies_router, prefix="/api")
     app.include_router(matching_router, prefix="/api")
     app.include_router(outreach_router, prefix="/api")
+    app.include_router(workspace_router, prefix="/api")
     app.include_router(sources_router, prefix="/api")
 
     return app

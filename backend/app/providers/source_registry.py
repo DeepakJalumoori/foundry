@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -287,8 +288,17 @@ def sync_source_registry(db: Session, settings: Settings) -> list[SourceRegistry
                     else (defn.default_health if configured else "unconfigured")
                 ),
             )
-            db.add(row)
-            rows.append(row)
+            try:
+                with db.begin_nested():
+                    db.add(row)
+                    db.flush()
+                rows.append(row)
+            except IntegrityError:
+                existing_after = db.scalar(
+                    select(SourceRegistry).where(SourceRegistry.source_id == defn.source_id)
+                )
+                if existing_after is not None:
+                    rows.append(existing_after)
         else:
             existing.is_configured = configured
             existing.source_name = defn.source_name

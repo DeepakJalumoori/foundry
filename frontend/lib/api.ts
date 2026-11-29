@@ -586,14 +586,15 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export async function createRun(
-  input: { linkedinUrl?: string; resumeFile?: File },
+  input: { resumeFile?: File; candidateId?: string },
   signal?: AbortSignal,
 ): Promise<RunResponse> {
   const formData = new FormData();
   if (input.resumeFile) {
     formData.append("resume_file", input.resumeFile);
-  } else if (input.linkedinUrl) {
-    formData.append("linkedin_url", input.linkedinUrl);
+  }
+  if (input.candidateId) {
+    formData.append("candidate_id", input.candidateId);
   }
 
   let response: Response;
@@ -730,9 +731,11 @@ export function getMatchingRunResults(
   runId: string,
   limit = 20,
   offset = 0,
+  signal?: AbortSignal,
 ): Promise<MatchResultsListResponse> {
   return requestJson<MatchResultsListResponse>(
     `/matching-runs/${encodeURIComponent(runId)}/results?limit=${limit}&offset=${offset}`,
+    { signal },
   );
 }
 
@@ -841,4 +844,74 @@ export function getOutreachDraftVersions(
   return requestJson<OutreachDraftVersionListResponse>(
     `/outreach-drafts/${encodeURIComponent(draftId)}/versions`,
   );
+}
+
+export function regenerateOutreachDraft(
+  draftId: string,
+): Promise<OutreachDraft> {
+  return requestJson<OutreachDraft>(
+    `/outreach-drafts/${encodeURIComponent(draftId)}/regenerate`,
+    { method: "POST" },
+  );
+}
+
+export function updateCandidateProfile(
+  candidateId: string,
+  profile: NonNullable<CandidateProfileResponse["profile"]>,
+  signal?: AbortSignal,
+): Promise<CandidateProfileResponse> {
+  return requestJson<CandidateProfileResponse>(
+    `/candidates/${encodeURIComponent(candidateId)}/profile`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ profile }),
+      signal,
+    },
+  );
+}
+
+export interface WorkspaceSnapshotResponse {
+  candidate: RunResponse["candidate"] | null;
+  latest_run: RunResponse | null;
+  profile: CandidateProfileResponse | null;
+  discovery_runs: DiscoveryRunResponse[];
+  latest_discovery_run: DiscoveryRunResponse | null;
+  matching_runs: MatchingRunResponse[];
+  latest_matching_run: MatchingRunResponse | null;
+  latest_matches: MatchResultSummary[];
+  outreach_drafts: OutreachDraft[];
+  configured_ai_provider: string;
+  configured_data_mode: string;
+  demo_mode: boolean;
+}
+
+export function getWorkspaceSnapshot(
+  signal?: AbortSignal,
+): Promise<WorkspaceSnapshotResponse> {
+  return requestJson<WorkspaceSnapshotResponse>("/workspace", { signal });
+}
+
+const FRIENDLY_ERROR_MESSAGES: Record<string, string> = {
+  BACKEND_UNAVAILABLE:
+    "Unable to connect to Foundry right now. Please check that the service is running and try again.",
+  LLM_PROVIDER_ERROR:
+    "The AI service had a temporary issue processing your request. Your uploaded file is saved—please try again in a moment.",
+  LLM_RATE_LIMITED:
+    "The AI service is temporarily busy. Wait a few seconds and try again.",
+  LLM_TIMEOUT:
+    "The request timed out before finishing. Your progress is saved—please try again.",
+  LLM_AUTH_ERROR:
+    "The AI service rejected the configured API key. Please check your API key configuration.",
+  GEMINI_API_KEY_MISSING:
+    "The AI service is not configured yet. Add an API key to enable AI extraction and drafting.",
+  RESUME_REQUIRES_OCR_OR_REVIEW:
+    "This PDF appears to be scanned or image-only. Please upload a text-selectable PDF resume.",
+  REAL_DISCOVERY_UNAVAILABLE:
+    "Live startup discovery sources could not be reached right now. Check your network connection or try again shortly.",
+  EMPTY_DISCOVERY_RESULTS:
+    "No matching startups were found for the current filters. Try widening the funding window or updating your skills.",
+};
+
+export function humanizeApiError(code: string, detail: string): string {
+  return FRIENDLY_ERROR_MESSAGES[code] ?? detail;
 }

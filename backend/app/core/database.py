@@ -12,7 +12,11 @@ class Base(DeclarativeBase):
 
 def create_engine_from_url(database_url: str) -> Engine:
     """Create a SQLAlchemy engine with SQLite foreign-key enforcement."""
-    connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
+    connect_args = (
+        {"check_same_thread": False, "timeout": 30}
+        if database_url.startswith("sqlite")
+        else {}
+    )
     engine = create_engine(database_url, connect_args=connect_args)
 
     if database_url.startswith("sqlite"):
@@ -20,6 +24,9 @@ def create_engine_from_url(database_url: str) -> Engine:
         def _set_sqlite_pragma(dbapi_connection, _connection_record) -> None:
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA busy_timeout=15000")
+            if ":memory:" not in database_url:
+                cursor.execute("PRAGMA journal_mode=WAL")
             cursor.close()
 
     return engine

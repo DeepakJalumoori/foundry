@@ -13,44 +13,6 @@ from app.repositories.run_repository import RunRepository
 VALID_PDF_BYTES = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
 
 
-def test_create_run_with_valid_linkedin_url(client: TestClient) -> None:
-    response = client.post(
-        "/api/runs",
-        data={"linkedin_url": "  https://www.linkedin.com/in/jane-doe/  "},
-    )
-    assert response.status_code == 201
-    body = response.json()
-    assert body["status"] == "pending"
-    assert body["started_at"] is None
-    assert body["completed_at"] is None
-    assert body["error"] is None
-    assert body["candidate"]["input_source"] == "linkedin_url"
-    assert body["candidate"]["linkedin_url"] == "https://www.linkedin.com/in/jane-doe"
-    assert body["candidate"]["resume_filename"] is None
-    assert body["candidate"]["resume_size_bytes"] is None
-
-
-@pytest.mark.parametrize(
-    "bad_url",
-    [
-        "http://www.linkedin.com/in/jane-doe",
-        "https://example.com/in/jane-doe",
-        "https://notlinkedin.com/in/jane-doe",
-        "https://www.linkedin.com/company/acme",
-        "https://www.linkedin.com/in/",
-        "https://www.linkedin.com/in",
-        "   ",
-        "",
-        "not-a-url",
-    ],
-)
-def test_create_run_invalid_linkedin_url_rejected(client: TestClient, bad_url: str) -> None:
-    response = client.post("/api/runs", data={"linkedin_url": bad_url})
-    assert response.status_code == 422
-    assert "code" in response.json()
-    assert "detail" in response.json()
-
-
 def test_create_run_with_valid_pdf_persists_file_and_metadata(
     client: TestClient,
     test_settings: Settings,
@@ -154,18 +116,30 @@ def test_create_run_cleans_up_file_when_db_persistence_fails(
     assert list(test_settings.upload_dir.iterdir()) == []
 
 
-def test_create_run_both_inputs_rejected(client: TestClient, test_settings: Settings) -> None:
-    response = client.post(
+def test_create_run_replace_resume_reuses_candidate_and_creates_new_run(
+    client: TestClient,
+    test_settings: Settings,
+) -> None:
+    first_resp = client.post(
         "/api/runs",
-        data={"linkedin_url": "https://www.linkedin.com/in/jane-doe"},
-        files={"resume_file": ("resume.pdf", VALID_PDF_BYTES, "application/pdf")},
+        files={"resume_file": ("first.pdf", VALID_PDF_BYTES, "application/pdf")},
     )
-    assert response.status_code == 422
-    assert response.json()["code"] == "MULTIPLE_INPUT_METHODS"
-    assert list(test_settings.upload_dir.iterdir()) == []
+    assert first_resp.status_code == 201
+    candidate_id = first_resp.json()["candidate"]["id"]
+
+    second_resp = client.post(
+        "/api/runs",
+        data={"candidate_id": candidate_id},
+        files={"resume_file": ("second.pdf", VALID_PDF_BYTES + b"\n", "application/pdf")},
+    )
+    assert second_resp.status_code == 201
+    assert second_resp.json()["candidate"]["id"] == candidate_id
+    assert second_resp.json()["candidate"]["resume_filename"] == "second.pdf"
+    assert second_resp.json()["run_id"] != first_resp.json()["run_id"]
+    assert len(list(test_settings.upload_dir.iterdir())) == 2
 
 
-def test_create_run_neither_input_rejected(client: TestClient) -> None:
+def test_create_run_missing_pdf_rejected(client: TestClient) -> None:
     response = client.post("/api/runs")
     assert response.status_code == 422
     assert response.json()["code"] == "MISSING_CANDIDATE_INPUT"
@@ -174,7 +148,7 @@ def test_create_run_neither_input_rejected(client: TestClient) -> None:
 def test_get_run_returns_persisted_run(client: TestClient) -> None:
     create_resp = client.post(
         "/api/runs",
-        data={"linkedin_url": "https://linkedin.com/in/alex-smith"},
+        files={"resume_file": ("alex.pdf", VALID_PDF_BYTES, "application/pdf")},
     )
     assert create_resp.status_code == 201
     created = create_resp.json()
@@ -225,7 +199,7 @@ def test_candidate_multiple_runs_relationship_and_constraints(db_session: Sessio
 def test_database_isolation_step_1_create(client: TestClient, db_session: Session) -> None:
     response = client.post(
         "/api/runs",
-        data={"linkedin_url": "https://www.linkedin.com/in/isolation-check"},
+        files={"resume_file": ("isolation.pdf", VALID_PDF_BYTES, "application/pdf")},
     )
     assert response.status_code == 201
     assert db_session.query(ResearchRun).count() == 1

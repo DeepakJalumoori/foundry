@@ -14,102 +14,169 @@ import {
   StatusIndicator,
 } from "@/components/ui";
 import type { CandidateRunInput } from "@/components/agent/candidate-input-card";
-import { ApiRequestError } from "@/lib/api";
+import { ApiRequestError, humanizeApiError } from "@/lib/api";
 import {
-  runFoundryPipeline,
+  extractResumeProfilePipeline,
+  runDiscoveryAndMatchingPipeline,
   type PipelineResult,
   type PipelineStageKey,
 } from "@/lib/pipeline";
+import type { CandidateProfileResponse } from "@/lib/api";
 
-const PROCESSING_STAGES: ReadonlyArray<{
+const EXTRACTION_STAGES: ReadonlyArray<{
   key: PipelineStageKey;
   label: string;
 }> = [
-  { key: "upload", label: "Uploading & creating candidate run" },
-  { key: "extraction", label: "Extracting candidate profile" },
-  { key: "discovery", label: "Discovering startups" },
-  { key: "research", label: "Loading company research, funding & founders" },
-  { key: "matching", label: "Running matching & evidence retrieval" },
+  { key: "upload", label: "Reading your resume" },
+  { key: "extraction", label: "Building your professional profile" },
+];
+
+const DISCOVERY_STAGES: ReadonlyArray<{
+  key: PipelineStageKey;
+  label: string;
+}> = [
+  { key: "discovery", label: "Finding relevant startups" },
+  { key: "research", label: "Researching companies, hiring & founders" },
+  { key: "matching", label: "Evaluating startup fit & gathering evidence" },
 ];
 
 interface ProcessingStateProps {
+  mode: "extract" | "discover";
   input: CandidateRunInput;
-  onComplete: (result: PipelineResult) => void;
+  existingCandidateId?: string | null;
+  existingRunId?: string | null;
+  candidateProfile?: CandidateProfileResponse | null;
+  onExtractComplete?: (res: {
+    runId: string;
+    candidateId: string;
+    candidateProfile: CandidateProfileResponse;
+  }) => void;
+  onDiscoverComplete?: (result: PipelineResult) => void;
   onCancel: () => void;
 }
 
 export function ProcessingState({
+  mode,
   input,
-  onComplete,
+  existingCandidateId,
+  existingRunId,
+  candidateProfile,
+  onExtractComplete,
+  onDiscoverComplete,
   onCancel,
 }: ProcessingStateProps) {
+  const stages = mode === "extract" ? EXTRACTION_STAGES : DISCOVERY_STAGES;
   const [activeIndex, setActiveIndex] = useState(0);
   const activeIndexRef = useRef(0);
   const [failedIndex, setFailedIndex] = useState<number | null>(null);
   const [errorInfo, setErrorInfo] = useState<{
     code: string;
     message: string;
+    rawDetail: string;
   } | null>(null);
   const [retryCount, setRetryCount] = useState(0);
+  const createdRunRef = useRef<{ runId: string; candidateId: string } | null>(
+    existingRunId && existingCandidateId
+      ? { runId: existingRunId, candidateId: existingCandidateId }
+      : null,
+  );
 
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
 
-    runFoundryPipeline(
-      {
-        linkedinUrl: input.linkedinUrl.trim() || undefined,
-        resumeFile: input.resume?.file,
-        fundingWindowDays: input.fundingWindowDays,
-        dataMode: input.dataMode,
-      },
-      {
-        signal: controller.signal,
-        onStageChange: (stage) => {
-          if (cancelled) return;
-          const idx = PROCESSING_STAGES.findIndex((s) => s.key === stage);
-          if (idx >= 0) {
-            activeIndexRef.current = idx;
-            setActiveIndex(idx);
-          }
-        },
-      },
-    )
-      .then((result) => {
-        if (!cancelled) {
-          onComplete(result);
+    const onStageChange = (stage: PipelineStageKey) => {
+      if (cancelled) return;
+      const idx = stages.findIndex((s) => s.key === stage);
+      if (idx >= 0) {
+        activeIndexRef.current = idx;
+        setActiveIndex(idx);
+      }
+    };
+
+    const run = async () => {
+      if (mode === "extract") {
+        const res = await extractResumeProfilePipeline(
+          {
+            resumeFile: input.resume?.file,
+            candidateId:
+              createdRunRef.current?.candidateId ??
+              existingCandidateId ??
+              undefined,
+            existingRunId: createdRunRef.current?.runId ?? existingRunId ?? undefined,
+          },
+          {
+            signal: controller.signal,
+            onStageChange,
+            onRunCreated: (newRunId, newCandidateId) => {
+              createdRunRef.current = {
+                runId: newRunId,
+                candidateId: newCandidateId,
+              };
+            },
+          },
+        );
+        if (!cancelled) onExtractComplete?.(res);
+      } else {
+        if (!existingCandidateId || !candidateProfile) {
+          throw new ApiRequestError(
+            422,
+            "MISSING_PROFILE",
+            "Save your candidate profile before running startup discovery.",
+          );
         }
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        if (err instanceof DOMException && err.name === "AbortError") {
-          return;
-        }
-        setFailedIndex(activeIndexRef.current);
-        if (err instanceof ApiRequestError) {
-          setErrorInfo({ code: err.code, message: err.message });
-        } else if (err instanceof Error) {
-          setErrorInfo({ code: "PIPELINE_ERROR", message: err.message });
-        } else {
-          setErrorInfo({
-            code: "PIPELINE_ERROR",
-            message: "Unexpected error while running the Foundry pipeline.",
-          });
-        }
-      });
+        const res = await runDiscoveryAndMatchingPipeline(
+          {
+            runId: existingRunId ?? existingCandidateId,
+            candidateId: existingCandidateId,
+            candidateProfile,
+            fundingWindowDays: input.fundingWindowDays,
+            dataMode: input.dataMode,
+          },
+          { signal: controller.signal, onStageChange },
+        );
+        if (!cancelled) onDiscoverComplete?.(res);
+      }
+    };
+
+    run().catch((err: unknown) => {
+      if (cancelled) return;
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return;
+      }
+      setFailedIndex(activeIndexRef.current);
+      if (err instanceof ApiRequestError) {
+        setErrorInfo({
+          code: err.code,
+          message: humanizeApiError(err.code, err.message),
+          rawDetail: err.message,
+        });
+      } else if (err instanceof Error) {
+        setErrorInfo({
+          code: "PIPELINE_ERROR",
+          message: err.message,
+          rawDetail: err.message,
+        });
+      } else {
+        setErrorInfo({
+          code: "PIPELINE_ERROR",
+          message: "Unexpected error while running Foundry.",
+          rawDetail: "Unknown error",
+        });
+      }
+    });
 
     return () => {
       cancelled = true;
       controller.abort();
     };
-    // activeIndex is intentionally excluded so stage updates do not re-trigger the pipeline.
-  }, [input, retryCount, onComplete]);
-
-  const inputSummary = input.resume
-    ? `Resume PDF: ${input.resume.name}`
-    : `LinkedIn URL: ${input.linkedinUrl}`;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, retryCount]);
 
   const isFailed = errorInfo !== null;
+  const inputSummary = input.resume
+    ? `Resume PDF: ${input.resume.name}`
+    : "Saved candidate profile";
 
   return (
     <div className="mx-auto w-full max-w-xl">
@@ -117,27 +184,35 @@ export function ProcessingState({
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Badge variant={isFailed ? "danger" : "primary"}>
-              {isFailed ? "Pipeline failed" : "Live backend pipeline"}
+              {isFailed
+                ? "Step failed"
+                : mode === "extract"
+                  ? "Profile extraction"
+                  : "Startup discovery & matching"}
             </Badge>
             <StatusIndicator
-              label={isFailed ? "Stopped on error" : "Processing"}
+              label={isFailed ? "Stopped on error" : "Running"}
               tone={isFailed ? "danger" : "info"}
               live={!isFailed}
             />
           </div>
           <CardTitle className="mt-2 text-[20px]">
-            Running job search agent
+            {isFailed
+              ? mode === "extract"
+                ? "Resume extraction stopped"
+                : "Startup discovery stopped"
+              : mode === "extract"
+                ? "Extracting your candidate profile"
+                : "Discovering & matching startups"}
           </CardTitle>
           <CardDescription>{inputSummary}</CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4">
           <ol className="grid gap-3">
-            {PROCESSING_STAGES.map((stage, index) => {
-              const isStageFailed = isFailed && index === (failedIndex ?? activeIndex);
-              const isDone =
-                !isStageFailed &&
-                (isFailed ? index < (failedIndex ?? activeIndex) : index < activeIndex);
-              const isCurrent = !isFailed && index === activeIndex;
+            {stages.map((stage, index) => {
+              const isStageFailed = failedIndex === index;
+              const isDone = !isStageFailed && index < activeIndex;
+              const isCurrent = !isStageFailed && !isFailed && index === activeIndex;
               return (
                 <li
                   key={stage.key}
@@ -171,28 +246,37 @@ export function ProcessingState({
           </ol>
 
           {errorInfo && (
-            <ErrorState
-              title={`Pipeline error (${errorInfo.code})`}
-              description={errorInfo.message}
-            />
+            <div className="grid gap-1">
+              <ErrorState
+                title="Unable to complete this step"
+                description={errorInfo.message}
+              />
+              <details className="text-[11px] text-muted">
+                <summary className="cursor-pointer hover:text-foreground">
+                  Technical details
+                </summary>
+                <p className="mt-1 font-mono">Reference: {errorInfo.code}</p>
+              </details>
+            </div>
           )}
         </CardContent>
-        <CardFooter className="justify-between">
+        <CardFooter className="justify-between gap-2">
           <Button variant="tertiary" size="sm" onClick={onCancel}>
-            Back to input
+            {mode === "extract" ? "Back to upload" : "Back to profile"}
           </Button>
           {isFailed && (
             <Button
               variant="secondary"
               size="sm"
               onClick={() => {
-                setFailedIndex(null);
                 setErrorInfo(null);
+                setFailedIndex(null);
                 setActiveIndex(0);
+                activeIndexRef.current = 0;
                 setRetryCount((c) => c + 1);
               }}
             >
-              Retry
+              Try again
             </Button>
           )}
         </CardFooter>

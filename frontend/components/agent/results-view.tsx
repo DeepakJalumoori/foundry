@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   Badge,
   Button,
@@ -10,13 +11,14 @@ import {
   CardTitle,
 } from "@/components/ui";
 import type { CandidateRunInput } from "@/components/agent/candidate-input-card";
-import { OutreachWorkspacePanel } from "@/components/agent/outreach-panel";
 import type { PipelineCompanyMatch, PipelineResult } from "@/lib/pipeline";
 
 interface ResultsViewProps {
   input: CandidateRunInput;
+  resumeFilename?: string | null;
   pipelineResult: PipelineResult;
   onResetSearch: () => void;
+  onOpenOutreach?: () => void;
 }
 
 function opportunityBadgeVariant(
@@ -62,7 +64,7 @@ function BackendMatchCard({ match }: { match: PipelineCompanyMatch }) {
               </Badge>
               <Badge variant="neutral">{formatStage(company.stage)}</Badge>
               <Badge variant={company.data_origin === "demo" ? "warning" : "success"}>
-                {company.data_origin === "demo" ? "Demo provider" : "Live data"}
+                {company.data_origin === "demo" ? "Sample data" : "Verified sources"}
               </Badge>
             </div>
             <CardDescription className="mt-1.5">
@@ -115,11 +117,6 @@ function BackendMatchCard({ match }: { match: PipelineCompanyMatch }) {
             <p className="mt-1 text-[13px] leading-relaxed text-muted">
               {detail.explanation}
             </p>
-            {detail.ranking_explanation && (
-              <p className="mt-2 text-[12px] text-muted">
-                Ranking: {detail.ranking_explanation}
-              </p>
-            )}
           </div>
           <div className="rounded-[var(--radius-control)] border border-border bg-surface-muted/40 p-3.5">
             <h3 className="text-[13px] font-semibold text-foreground">
@@ -142,7 +139,7 @@ function BackendMatchCard({ match }: { match: PipelineCompanyMatch }) {
         {detail.dimension_breakdown.length > 0 && (
           <div className="rounded-[var(--radius-control)] border border-border p-3.5">
             <h3 className="text-[13px] font-semibold text-foreground">
-              Deterministic score breakdown ({detail.scoring_version})
+              Why this startup fits
             </h3>
             <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {detail.dimension_breakdown.map((dim) => (
@@ -333,14 +330,14 @@ function BackendMatchCard({ match }: { match: PipelineCompanyMatch }) {
           )}
         </div>
 
-        {/* Retrieved RAG evidence */}
+        {/* Supporting evidence */}
         <div className="rounded-[var(--radius-control)] border border-border p-3.5">
           <h3 className="text-[13px] font-semibold text-foreground">
-            Retrieved evidence ({evidence.length})
+            Supporting evidence ({evidence.length})
           </h3>
           {evidence.length === 0 ? (
             <p className="mt-1 text-[12px] text-muted">
-              No retrieved evidence documents recorded for this match.
+              No supporting evidence recorded yet for this company.
             </p>
           ) : (
             <ul className="mt-2 grid gap-2 text-[12px]">
@@ -383,18 +380,26 @@ function BackendMatchCard({ match }: { match: PipelineCompanyMatch }) {
 
 export function ResultsView({
   input,
+  resumeFilename,
   pipelineResult,
   onResetSearch,
+  onOpenOutreach,
 }: ResultsViewProps) {
+  const [oppFilter, setOppFilter] = useState<
+    "all" | "active" | "hidden" | "insufficient_evidence"
+  >("all");
   const { candidateProfile, matches } = pipelineResult;
   const isDemo =
     candidateProfile.data_origin === "demo" ||
     matches.some((m) => m.company.data_origin === "demo");
-  const inputSummary = input.resume
-    ? `Resume PDF (${input.resume.name})`
-    : input.linkedinUrl;
+  const resolvedFilename = resumeFilename ?? input.resume?.name ?? "Saved resume";
+  const inputSummary = `Resume PDF (${resolvedFilename})`;
   const basic = candidateProfile.profile?.basic_info;
   const skills = candidateProfile.profile?.skills ?? [];
+  const filteredMatches =
+    oppFilter === "all"
+      ? matches
+      : matches.filter((m) => m.summary.opportunity_type === oppFilter);
 
   return (
     <div className="grid gap-6">
@@ -402,18 +407,15 @@ export function ResultsView({
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={isDemo ? "warning" : "success"}>
-              {isDemo ? "Demo Provider Data" : "Live Backend Data"}
+              {isDemo ? "Sample data" : "Live research"}
             </Badge>
             <span className="text-[13px] font-medium text-foreground">
-              Results for {inputSummary}
+              Matched startups ({matches.length})
             </span>
           </div>
           <p className="mt-1 text-[12px] text-muted">
-            Candidate ID: <span className="font-mono">{pipelineResult.candidateId}</span>{" "}
-            · Matching Run: <span className="font-mono">{pipelineResult.matchingRunId}</span>
-            {isDemo
-              ? " · Generated by backend demo providers (deterministic, no external scraping)."
-              : ""}
+            Based on {inputSummary}
+            {isDemo ? " · Using sample startup data for testing." : ""}
           </p>
         </div>
         <Button
@@ -426,15 +428,13 @@ export function ResultsView({
         </Button>
       </div>
 
-      {/* Extracted Candidate Profile */}
+      {/* Candidate Profile */}
       <Card variant="standard">
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="text-[18px]">
-              Extracted Candidate Profile
-            </CardTitle>
+            <CardTitle className="text-[18px]">Your profile</CardTitle>
             <Badge variant={candidateProfile.data_origin === "demo" ? "warning" : "success"}>
-              {candidateProfile.provider_name} ({candidateProfile.data_origin})
+              {candidateProfile.data_origin === "demo" ? "Sample profile" : "Ready"}
             </Badge>
           </div>
           <CardDescription>
@@ -463,14 +463,44 @@ export function ResultsView({
         </CardContent>
       </Card>
 
-      <OutreachWorkspacePanel
-        key={`${pipelineResult.candidateId}-${pipelineResult.matchingRunId}`}
-        initialCandidateId={pipelineResult.candidateId}
-        initialMatchingRunId={pipelineResult.matchingRunId}
-      />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ["all", `All (${matches.length})`],
+              [
+                "active",
+                `Active (${matches.filter((m) => m.summary.opportunity_type === "active").length})`,
+              ],
+              [
+                "hidden",
+                `Hidden (${matches.filter((m) => m.summary.opportunity_type === "hidden").length})`,
+              ],
+              [
+                "insufficient_evidence",
+                `Insufficient evidence (${matches.filter((m) => m.summary.opportunity_type === "insufficient_evidence").length})`,
+              ],
+            ] as const
+          ).map(([key, label]) => (
+            <Button
+              key={key}
+              variant={oppFilter === key ? "primary" : "secondary"}
+              size="sm"
+              onClick={() => setOppFilter(key)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        {onOpenOutreach && (
+          <Button variant="primary" size="sm" onClick={onOpenOutreach}>
+            Open Outreach Workspace
+          </Button>
+        )}
+      </div>
 
       <div className="grid gap-6">
-        {matches.map((match) => (
+        {filteredMatches.map((match) => (
           <BackendMatchCard key={match.summary.match_id} match={match} />
         ))}
       </div>

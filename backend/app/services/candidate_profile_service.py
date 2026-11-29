@@ -10,6 +10,7 @@ from app.repositories.profile_repository import ProfileRepository
 from app.repositories.run_repository import RunRepository
 from app.schemas.candidate_profile import (
     CandidateProfileResponse,
+    CandidateProfileUpdateRequest,
     ProcessRunResponse,
     StructuredCandidateProfile,
 )
@@ -91,6 +92,33 @@ def get_candidate_profile(db: Session, candidate_id: str) -> CandidateProfileRes
     if profile is None:
         raise ProfileNotFoundError()
 
+    return to_profile_response(profile)
+
+
+def update_candidate_profile(
+    db: Session,
+    candidate_id: str,
+    payload: CandidateProfileUpdateRequest,
+) -> CandidateProfileResponse:
+    """Persist user-reviewed corrections to a candidate's structured profile."""
+    candidate = ProfileRepository.get_candidate_by_id(db, candidate_id)
+    if candidate is None:
+        raise CandidateNotFoundError()
+
+    profile = ProfileRepository.get_by_candidate_id(db, candidate_id)
+    if profile is None:
+        raise ProfileNotFoundError()
+
+    profile.profile_data = payload.profile.model_dump(mode="json")
+    profile.extraction_status = "extracted"
+    profile.error_code = None
+    profile.error_message = None
+    # Preserve provenance warnings without stale manual-review blockers once user saves.
+    profile.warnings = [
+        w for w in (profile.warnings or []) if "manual review" not in w.lower()
+    ]
+    db.commit()
+    db.refresh(profile)
     return to_profile_response(profile)
 
 

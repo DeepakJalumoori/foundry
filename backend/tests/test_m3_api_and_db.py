@@ -78,25 +78,38 @@ def test_api_process_unknown_run_returns_404(client: TestClient) -> None:
     assert resp.json()["code"] == "RUN_NOT_FOUND"
 
 
-def test_api_process_linkedin_run_rejected_without_fabrication(client: TestClient) -> None:
+def test_api_edit_and_persist_candidate_profile_and_workspace_reload(client: TestClient) -> None:
+    pdf_bytes = _build_pdf_bytes("Elena Vance\nFounding Engineer\nPython, FastAPI, Docker, SQLite")
     create_resp = client.post(
         "/api/runs",
-        data={"linkedin_url": "https://www.linkedin.com/in/elena-vance"},
+        files={"resume_file": ("elena_resume.pdf", pdf_bytes, "application/pdf")},
     )
     assert create_resp.status_code == 201
     run_id = create_resp.json()["run_id"]
     candidate_id = create_resp.json()["candidate"]["id"]
 
     proc_resp = client.post(f"/api/runs/{run_id}/process")
-    assert proc_resp.status_code == 422
-    assert proc_resp.json()["code"] == "LINKEDIN_EXTRACTION_UNSUPPORTED"
+    assert proc_resp.status_code == 200
 
-    run_resp = client.get(f"/api/runs/{run_id}")
-    assert run_resp.status_code == 200
-    assert run_resp.json()["status"] == "failed"
+    prof_resp = client.get(f"/api/candidates/{candidate_id}/profile")
+    assert prof_resp.status_code == 200
+    profile_payload = prof_resp.json()["profile"]
+    profile_payload["basic_info"]["full_name"] = "Elena M. Vance"
+    profile_payload["basic_info"]["headline"] = "Staff Backend & AI Systems Engineer"
 
-    profile_resp = client.get(f"/api/candidates/{candidate_id}/profile")
-    assert profile_resp.status_code == 404
+    save_resp = client.put(
+        f"/api/candidates/{candidate_id}/profile",
+        json={"profile": profile_payload},
+    )
+    assert save_resp.status_code == 200
+    assert save_resp.json()["extraction_status"] == "extracted"
+    assert save_resp.json()["profile"]["basic_info"]["full_name"] == "Elena M. Vance"
+
+    ws_resp = client.get("/api/workspace")
+    assert ws_resp.status_code == 200
+    ws = ws_resp.json()
+    assert ws["candidate"]["id"] == candidate_id
+    assert ws["profile"]["profile"]["basic_info"]["full_name"] == "Elena M. Vance"
 
 
 def test_api_duplicate_processing_prevented_when_status_is_processing(

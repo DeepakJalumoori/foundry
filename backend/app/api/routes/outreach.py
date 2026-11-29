@@ -21,6 +21,7 @@ from app.services.outreach_service import (
     get_outreach_draft_evidence,
     get_outreach_draft_versions,
     list_outreach_drafts,
+    regenerate_outreach_draft,
     review_outreach_draft,
     update_outreach_draft,
 )
@@ -140,6 +141,28 @@ def mark_outreach_draft_archived(
 ) -> OutreachDraftResponse:
     """Archive an unwanted outreach draft."""
     return archive_outreach_draft(db, draft_id)
+
+
+@router.post(
+    "/outreach-drafts/{draft_id}/regenerate",
+    response_model=OutreachDraftResponse,
+    status_code=status.HTTP_201_CREATED,
+    responses={
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        502: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+        504: {"model": ErrorResponse},
+    },
+)
+def regenerate_outreach_draft_endpoint(
+    draft_id: str,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> OutreachDraftResponse:
+    """Archive an existing draft (if active) and generate a fresh grounded draft."""
+    return regenerate_outreach_draft(db, settings, draft_id)
 
 
 @router.get(

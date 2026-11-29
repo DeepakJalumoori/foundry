@@ -15,25 +15,6 @@ class RunRepository:
     """Persistence operations for Candidate and ResearchRun entities."""
 
     @staticmethod
-    def create_linkedin_candidate_and_run(db: Session, linkedin_url: str) -> ResearchRun:
-        candidate = Candidate(
-            input_source="linkedin_url",
-            linkedin_url=linkedin_url,
-        )
-        db.add(candidate)
-        db.flush()
-
-        run = ResearchRun(
-            candidate_id=candidate.id,
-            status="pending",
-        )
-        db.add(run)
-        db.commit()
-        db.refresh(run)
-        db.refresh(candidate)
-        return run
-
-    @staticmethod
     def create_resume_candidate_and_run(
         db: Session,
         *,
@@ -50,6 +31,34 @@ class RunRepository:
             resume_storage_key=resume_storage_key,
         )
         db.add(candidate)
+        db.flush()
+
+        run = ResearchRun(
+            candidate_id=candidate.id,
+            status="pending",
+        )
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+        db.refresh(candidate)
+        return run
+
+    @staticmethod
+    def replace_candidate_resume_and_create_run(
+        db: Session,
+        candidate: Candidate,
+        *,
+        resume_filename: str,
+        resume_content_type: str | None,
+        resume_size_bytes: int,
+        resume_storage_key: str,
+    ) -> ResearchRun:
+        candidate.input_source = "resume_pdf"
+        candidate.linkedin_url = None
+        candidate.resume_filename = resume_filename
+        candidate.resume_content_type = resume_content_type
+        candidate.resume_size_bytes = resume_size_bytes
+        candidate.resume_storage_key = resume_storage_key
         db.flush()
 
         run = ResearchRun(

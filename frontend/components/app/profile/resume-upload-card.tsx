@@ -72,8 +72,7 @@ export function ResumeUploadCard({ resume, onChange }: ResumeUploadCardProps) {
           </Badge>
         </div>
         <CardDescription>
-          PDF only, up to 5 MB. Validated locally before uploading to the
-          Foundry backend.
+          PDF only, up to 5 MB.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">
@@ -94,7 +93,7 @@ export function ResumeUploadCard({ resume, onChange }: ResumeUploadCardProps) {
                 {resume.name}
               </p>
               <p className="mt-0.5 text-[12px] text-muted">
-                {formatFileSize(resume.sizeBytes)} · Ready to upload to backend
+                {formatFileSize(resume.sizeBytes)} · Ready to process
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -116,7 +115,7 @@ export function ResumeUploadCard({ resume, onChange }: ResumeUploadCardProps) {
               No resume PDF selected
             </p>
             <p className="mt-1 text-[12px] text-muted">
-              Choose a PDF file (max 5 MB) to preview attachment validation.
+              Choose a PDF resume (max 5 MB) to build your profile.
             </p>
             <Button
               variant="secondary"

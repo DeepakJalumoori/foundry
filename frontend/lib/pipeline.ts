@@ -52,27 +52,38 @@ export interface PipelineResult {
 
 export interface PipelineCallbacks {
   onStageChange?: (stage: PipelineStageKey) => void;
+  onRunCreated?: (runId: string, candidateId: string) => void;
   signal?: AbortSignal;
 }
 
-export async function runFoundryPipeline(
+export async function extractResumeProfilePipeline(
   input: {
-    linkedinUrl?: string;
     resumeFile?: File;
-    fundingWindowDays?: 7 | 30 | 90 | 180;
-    dataMode?: "real" | "demo";
+    candidateId?: string;
+    existingRunId?: string;
   },
   callbacks: PipelineCallbacks = {},
-): Promise<PipelineResult> {
-  const { onStageChange, signal } = callbacks;
+): Promise<{
+  runId: string;
+  candidateId: string;
+  candidateProfile: CandidateProfileResponse;
+}> {
+  const { onStageChange, onRunCreated, signal } = callbacks;
 
-  // Stage 1: Upload & create candidate run
-  onStageChange?.("upload");
-  const run = await createRun(input, signal);
-  const runId = run.run_id;
-  const candidateId = run.candidate.id;
+  let runId = input.existingRunId;
+  let candidateId = input.candidateId;
 
-  // Stage 2: Extract candidate profile
+  if (!runId || !candidateId) {
+    onStageChange?.("upload");
+    const run = await createRun(
+      { resumeFile: input.resumeFile, candidateId: input.candidateId },
+      signal,
+    );
+    runId = run.run_id;
+    candidateId = run.candidate.id;
+    onRunCreated?.(runId, candidateId);
+  }
+
   onStageChange?.("extraction");
   const processed = await processRun(runId, signal);
   if (processed.status === "failed") {
@@ -84,7 +95,90 @@ export async function runFoundryPipeline(
   }
   const candidateProfile = await getCandidateProfile(candidateId, signal);
 
-  // Stage 3: Startup discovery
+  return { runId, candidateId, candidateProfile };
+}
+
+export async function hydrateMatchingRun(
+  params: {
+    runId: string;
+    candidateId: string;
+    discoveryRunId: string;
+    matchingRunId: string;
+    candidateProfile: CandidateProfileResponse;
+    discoveryWarnings?: string[];
+    matchingWarnings?: string[];
+    companyDetailsMap?: Map<string, CompanyDetailResponse>;
+    fundingMap?: Map<string, FundingEventResponse[]>;
+    hiringMap?: Map<string, CompanyHiringSignalsResponse>;
+    foundersMap?: Map<string, CompanyFounderItem[]>;
+  },
+  signal?: AbortSignal,
+): Promise<PipelineResult> {
+  const resultsList = await getMatchingRunResults(params.matchingRunId, 50, 0, signal);
+  if (!resultsList.items || resultsList.items.length === 0) {
+    throw new ApiRequestError(
+      404,
+      "EMPTY_MATCH_RESULTS",
+      "Matching completed but returned no company match results.",
+    );
+  }
+
+  const matches: PipelineCompanyMatch[] = await Promise.all(
+    resultsList.items.map(async (summary) => {
+      const [detail, evidenceRes] = await Promise.all([
+        getMatchDetail(summary.match_id, signal),
+        getMatchEvidence(summary.match_id, 20, 0, signal),
+      ]);
+      const company =
+        params.companyDetailsMap?.get(summary.company_id) ??
+        (await getCompanyDetail(summary.company_id, signal));
+      const funding =
+        params.fundingMap?.get(summary.company_id) ??
+        (await getCompanyFunding(summary.company_id, signal)).items;
+      const hiringSignals =
+        params.hiringMap?.get(summary.company_id) ??
+        (await getCompanyHiringSignals(summary.company_id, signal));
+      const founders =
+        params.foundersMap?.get(summary.company_id) ??
+        (await getCompanyFounders(summary.company_id, signal)).items;
+
+      return {
+        summary,
+        detail,
+        evidence: evidenceRes.items,
+        company,
+        funding,
+        hiringSignals,
+        founders,
+      };
+    }),
+  );
+
+  return {
+    runId: params.runId,
+    candidateId: params.candidateId,
+    discoveryRunId: params.discoveryRunId,
+    matchingRunId: params.matchingRunId,
+    candidateProfile: params.candidateProfile,
+    discoveryWarnings: params.discoveryWarnings ?? [],
+    matchingWarnings: params.matchingWarnings ?? [],
+    matches,
+  };
+}
+
+export async function runDiscoveryAndMatchingPipeline(
+  params: {
+    runId: string;
+    candidateId: string;
+    candidateProfile: CandidateProfileResponse;
+    fundingWindowDays?: 7 | 30 | 90 | 180;
+    dataMode?: "real" | "demo";
+  },
+  callbacks: PipelineCallbacks = {},
+): Promise<PipelineResult> {
+  const { onStageChange, signal } = callbacks;
+  const { runId, candidateId, candidateProfile } = params;
+
   onStageChange?.("discovery");
   const extractedSkills =
     candidateProfile.profile?.skills.map((s) => s.name).filter(Boolean) ?? [];
@@ -92,8 +186,8 @@ export async function runFoundryPipeline(
     {
       candidate_id: candidateId,
       technologies: extractedSkills.slice(0, 10),
-      funding_window_days: input.fundingWindowDays ?? 30,
-      data_mode: input.dataMode,
+      funding_window_days: params.fundingWindowDays ?? 30,
+      data_mode: params.dataMode,
     },
     signal,
   );
@@ -112,7 +206,6 @@ export async function runFoundryPipeline(
     );
   }
 
-  // Stage 4: Retrieve company research, funding, hiring signals, and founders
   onStageChange?.("research");
   const companyDetailsMap = new Map<string, CompanyDetailResponse>();
   const fundingMap = new Map<string, FundingEventResponse[]>();
@@ -134,7 +227,6 @@ export async function runFoundryPipeline(
     }),
   );
 
-  // Stage 5: Matching & evidence retrieval
   onStageChange?.("matching");
   const matchingRun = await createMatchingRun(
     {
@@ -151,54 +243,45 @@ export async function runFoundryPipeline(
     );
   }
 
-  const resultsList = await getMatchingRunResults(matchingRun.run_id, 50, 0);
-  if (!resultsList.items || resultsList.items.length === 0) {
-    throw new ApiRequestError(
-      404,
-      "EMPTY_MATCH_RESULTS",
-      "Matching completed but returned no company match results.",
-    );
-  }
-
-  const matches: PipelineCompanyMatch[] = await Promise.all(
-    resultsList.items.map(async (summary) => {
-      const [detail, evidenceRes] = await Promise.all([
-        getMatchDetail(summary.match_id, signal),
-        getMatchEvidence(summary.match_id, 20, 0, signal),
-      ]);
-      const company =
-        companyDetailsMap.get(summary.company_id) ??
-        (await getCompanyDetail(summary.company_id, signal));
-      const funding =
-        fundingMap.get(summary.company_id) ??
-        (await getCompanyFunding(summary.company_id, signal)).items;
-      const hiringSignals =
-        hiringMap.get(summary.company_id) ??
-        (await getCompanyHiringSignals(summary.company_id, signal));
-      const founders =
-        foundersMap.get(summary.company_id) ??
-        (await getCompanyFounders(summary.company_id, signal)).items;
-
-      return {
-        summary,
-        detail,
-        evidence: evidenceRes.items,
-        company,
-        funding,
-        hiringSignals,
-        founders,
-      };
-    }),
+  return hydrateMatchingRun(
+    {
+      runId,
+      candidateId,
+      discoveryRunId: discovery.run_id,
+      matchingRunId: matchingRun.run_id,
+      candidateProfile,
+      discoveryWarnings: discovery.warnings ?? [],
+      matchingWarnings: matchingRun.warnings ?? [],
+      companyDetailsMap,
+      fundingMap,
+      hiringMap,
+      foundersMap,
+    },
+    signal,
   );
+}
 
-  return {
-    runId,
-    candidateId,
-    discoveryRunId: discovery.run_id,
-    matchingRunId: matchingRun.run_id,
-    candidateProfile,
-    discoveryWarnings: discovery.warnings ?? [],
-    matchingWarnings: matchingRun.warnings ?? [],
-    matches,
-  };
+export async function runFoundryPipeline(
+  input: {
+    resumeFile?: File;
+    candidateId?: string;
+    fundingWindowDays?: 7 | 30 | 90 | 180;
+    dataMode?: "real" | "demo";
+  },
+  callbacks: PipelineCallbacks = {},
+): Promise<PipelineResult> {
+  const extracted = await extractResumeProfilePipeline(
+    { resumeFile: input.resumeFile, candidateId: input.candidateId },
+    callbacks,
+  );
+  return runDiscoveryAndMatchingPipeline(
+    {
+      runId: extracted.runId,
+      candidateId: extracted.candidateId,
+      candidateProfile: extracted.candidateProfile,
+      fundingWindowDays: input.fundingWindowDays,
+      dataMode: input.dataMode,
+    },
+    callbacks,
+  );
 }

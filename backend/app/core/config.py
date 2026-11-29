@@ -24,7 +24,7 @@ class Settings(BaseSettings):
 
     ai_provider: Literal["demo", "gemini"] = "demo"
     gemini_api_key: str | None = Field(default=None, repr=False)
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-3.1-flash-lite"
     llm_timeout_seconds: float = 30.0
     llm_max_retries: int = 1
     demo_mode: bool = False

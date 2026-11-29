@@ -171,3 +171,9 @@ class ProcessRunResponse(BaseModel):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     error: RunErrorResponse | None = None
+
+
+class CandidateProfileUpdateRequest(BaseModel):
+    """Request payload for saving user-reviewed and corrected candidate profile data."""
+
+    profile: StructuredCandidateProfile
