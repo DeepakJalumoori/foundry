@@ -128,6 +128,7 @@ All backend settings are defined in `backend/app/core/config.py` and templated i
 |---|---|---|
 | `APP_NAME` | `Foundry Backend` | Service display name |
 | `APP_VERSION` | `0.1.0` | Service version reported by `/api/health` |
+| `FOUNDRY_DATA_DIR` | *(unset)* | Optional persistent data directory (e.g., `FOUNDRY_DATA_DIR=/data` on Railway); derives `<FOUNDRY_DATA_DIR>/foundry.db` and `<FOUNDRY_DATA_DIR>/uploads` when `DATABASE_URL`/`UPLOAD_DIR` are not explicitly set |
 | `DATABASE_URL` | `sqlite:///./foundry.db` | SQLAlchemy database connection URL |
 | `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated allowed frontend origins |
 | `MAX_RESUME_SIZE_MB` | `5` | Maximum uploaded PDF size in MB |
@@ -222,7 +223,7 @@ npx next build --webpack
 Foundry is designed as a **single-user private workspace** with no built-in login or multi-user authentication. Before hosting outside `localhost`:
 
 - **Next.js Frontend Hosting:** Can be hosted privately (e.g., behind Cloudflare Access, Tailscale, or a private reverse proxy) with `NEXT_PUBLIC_API_BASE_URL` pointing to the HTTPS backend URL.
-- **FastAPI Backend Hosting:** Requires a persistent VM or container host with **durable disk storage** (e.g., a single-instance VPS/VM or persistent volume).
+- **FastAPI Backend Hosting:** Requires a persistent VM or container host with **durable disk storage** (e.g., a Railway Volume mounted at `/data` with `FOUNDRY_DATA_DIR=/data`).
 - **Why Ephemeral Storage Is Unsuitable:** Serverless/ephemeral platforms (e.g., Vercel Functions, Cloud Run without persistent volume, ephemeral Heroku dynos) wipe local filesystem state on restart/redeploy, which would destroy `foundry.db` and `uploads/`.
 - **SQLite Suitability:** SQLite + SQLite FTS5 is ideal for single-user personal deployment on a persistent single-node disk. If Foundry is later moved to multi-instance or ephemeral backend hosting, replace SQLite with managed PostgreSQL (plus full-text search) and object storage (e.g., S3/GCS) for resume PDFs.
 - **HTTPS & Access Protection:** Never expose the FastAPI backend or Next.js UI directly to the public internet without HTTPS and external access control (Tailscale, VPN, Cloudflare Access, or reverse-proxy basic/OIDC auth), as candidate resumes and draft outreach are stored on the backend.

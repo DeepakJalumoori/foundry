@@ -3,7 +3,7 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, event, pool
 
-from app.core.config import get_settings
+from app.core.config import ensure_storage_directories, get_settings
 from app.core.database import Base
 import app.models  # noqa: F401
 
@@ -35,7 +35,9 @@ def run_migrations_offline() -> None:
 
 def run_migrations_online() -> None:
     configuration = config.get_section(config.config_ini_section, {})
-    url = get_database_url()
+    settings = get_settings()
+    ensure_storage_directories(settings)
+    url = settings.database_url
     configuration["sqlalchemy.url"] = url
 
     connectable = engine_from_config(

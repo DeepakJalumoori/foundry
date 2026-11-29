@@ -3,7 +3,7 @@ from collections.abc import Generator
 from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.core.config import get_settings
+from app.core.config import ensure_storage_directories, get_settings, resolve_sqlite_db_path
 
 
 class Base(DeclarativeBase):
@@ -12,6 +12,10 @@ class Base(DeclarativeBase):
 
 def create_engine_from_url(database_url: str) -> Engine:
     """Create a SQLAlchemy engine with SQLite foreign-key enforcement."""
+    db_path = resolve_sqlite_db_path(database_url)
+    if db_path is not None:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+
     connect_args = (
         {"check_same_thread": False, "timeout": 30}
         if database_url.startswith("sqlite")
@@ -32,7 +36,9 @@ def create_engine_from_url(database_url: str) -> Engine:
     return engine
 
 
-engine = create_engine_from_url(get_settings().database_url)
+_initial_settings = get_settings()
+ensure_storage_directories(_initial_settings)
+engine = create_engine_from_url(_initial_settings.database_url)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 

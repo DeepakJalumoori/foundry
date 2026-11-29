@@ -13,7 +13,7 @@ from app.api.routes import (
     sources_router,
     workspace_router,
 )
-from app.core.config import get_settings
+from app.core.config import ensure_storage_directories, get_settings
 from app.providers.llm import LLMProviderError
 from app.providers.m4_base import M4ProviderError
 from app.schemas.run import ErrorResponse
@@ -45,6 +45,7 @@ from app.services.run_service import InputValidationError, RunNotFoundError
 def create_app() -> FastAPI:
     """Construct and configure the FastAPI application."""
     settings = get_settings()
+    ensure_storage_directories(settings)
 
     app = FastAPI(
         title=settings.app_name,
