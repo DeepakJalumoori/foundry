@@ -46,11 +46,15 @@ def collect_company_funding(
     for dto in dtos:
         retrieved_at = ensure_utc(dto.retrieved_at) or datetime.now(UTC)
         announced_date = ensure_utc(dto.announced_date)
+        publication_date = ensure_utc(dto.publication_date)
         dedup_key = _compute_funding_dedup_key(dto)
-        is_recent = _classify_is_recent(announced_date, retrieved_at)
+        is_recent = _classify_is_recent(announced_date or publication_date, retrieved_at)
 
         has_evidence = len(dto.evidence) > 0
         verification_status = "verified" if (dto.confirmed and has_evidence) else "unverified"
+        funding_state = dto.funding_state if dto.funding_state in {
+            "confirmed", "reported", "unverified", "rumor", "fundraising_intent"
+        } else "unverified"
 
         amount = dto.amount if (dto.amount is not None and dto.amount >= 0) else None
         currency = dto.currency.strip().upper()[:10] if (dto.currency and amount is not None) else None
@@ -85,9 +89,11 @@ def collect_company_funding(
             company_id=company.id,
             dedup_key=dedup_key,
             round_type=dto.round_type,
+            funding_state=funding_state,
             amount=amount,
             currency=currency,
             announced_date=announced_date,
+            publication_date=publication_date,
             retrieved_at=retrieved_at,
             investors=list(dict.fromkeys(dto.investors)),
             lead_investor=dto.lead_investor,

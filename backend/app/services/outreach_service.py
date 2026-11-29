@@ -79,7 +79,7 @@ def _to_draft_response(db: Session, draft: OutreachDraft) -> OutreachDraftRespon
         full_name=founder.full_name if founder else "Unknown Founder",
         role_title=founder.role_title if founder else None,
         public_profile_url=founder.public_profile_url if founder else None,
-        email=None,
+        email=founder.public_email if founder else None,
         verification_status=(founder.verification_status if founder else "requires_review"),  # type: ignore[arg-type]
         data_origin=(founder.data_origin if founder else draft.data_origin),  # type: ignore[arg-type]
         conflict_notes=founder.conflict_notes if founder else None,

@@ -7,6 +7,13 @@ VerificationStatus = Literal["verified", "unverified", "requires_review"]
 DataOrigin = Literal["real", "demo"]
 CompanyStage = Literal["pre_seed", "seed", "series_a", "series_b", "series_c", "other", "unknown"]
 OpportunityType = Literal["active", "hidden", "unknown"]
+FundingState = Literal["confirmed", "reported", "unverified", "rumor", "fundraising_intent"]
+ContactVerificationStatus = Literal[
+    "published_on_official_source",
+    "provider_verified",
+    "unverified",
+    "not_found",
+]
 SourceType = Literal[
     "official_website",
     "careers_page",
@@ -40,6 +47,7 @@ class SourceEvidenceInput(BaseModel):
     publication_date: datetime | None = None
     retrieved_at: datetime
     excerpt: str | None = Field(default=None, max_length=2000)
+    source_provider: str | None = Field(default=None, max_length=64)
     verification_status: VerificationStatus = "unverified"
     data_origin: DataOrigin = "demo"
 
@@ -57,6 +65,7 @@ class SourceEvidenceResponse(BaseModel):
     publication_date: datetime | None = None
     retrieved_at: datetime
     excerpt: str | None = None
+    source_provider: str | None = None
     verification_status: VerificationStatus
     data_origin: DataOrigin
 
@@ -73,6 +82,8 @@ class DiscoveryCriteriaRequest(BaseModel):
     geographic_preferences: list[str] = Field(default_factory=list)
     company_size_range: str | None = None
     max_companies: int = Field(default=10, ge=1, le=50)
+    funding_window_days: Literal[7, 30, 90, 180] = 30
+    data_mode: Literal["real", "demo"] | None = None
 
 
 class DiscoveryRunResponse(BaseModel):
@@ -100,6 +111,7 @@ class CompanySummaryResponse(BaseModel):
     name: str
     official_website: str | None = None
     normalized_domain: str | None = None
+    company_contact_email: str | None = None
     description: str | None = None
     industry: str | None = None
     headquarters: str | None = None
@@ -143,6 +155,7 @@ class CompanyDetailResponse(BaseModel):
     official_website: str | None = None
     normalized_domain: str | None = None
     external_id: str | None = None
+    company_contact_email: str | None = None
     description: str | None = None
     industry: str | None = None
     product_or_service: str | None = None
@@ -168,9 +181,11 @@ class FundingEventResponse(BaseModel):
     id: str
     company_id: str
     round_type: CompanyStage
+    funding_state: FundingState = "confirmed"
     amount: float | None = None
     currency: str | None = None
     announced_date: datetime | None = None
+    publication_date: datetime | None = None
     retrieved_at: datetime
     investors: list[str] = Field(default_factory=list)
     lead_investor: str | None = None
@@ -249,8 +264,10 @@ class FounderResponse(BaseModel):
     full_name: str
     role_title: str | None = None
     public_profile_url: str | None = None
+    public_email: str | None = None
     biography: str | None = None
     verification_status: VerificationStatus
+    contact_verification_status: ContactVerificationStatus = "not_found"
     conflict_notes: str | None = None
     data_origin: DataOrigin
     evidence: list[SourceEvidenceResponse] = Field(default_factory=list)
@@ -261,3 +278,30 @@ class CompanyFoundersResponse(BaseModel):
 
     company_id: str
     items: list[FounderResponse]
+
+
+class SourceRegistryItemResponse(BaseModel):
+    """Public status of a registered discovery/enrichment data source (never includes secrets)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    source_id: str
+    source_name: str
+    category: str
+    base_url: str
+    access_method: str
+    auth_required: bool
+    is_configured: bool
+    is_enabled: bool
+    rate_limit_note: str | None = None
+    terms_note: str | None = None
+    last_success_at: datetime | None = None
+    last_error: str | None = None
+    health_status: str
+
+
+class SourceRegistryListResponse(BaseModel):
+    """List of registered data sources and current active mode."""
+
+    data_mode: str
+    items: list[SourceRegistryItemResponse]

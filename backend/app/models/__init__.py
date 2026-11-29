@@ -10,6 +10,7 @@ from app.models.m4 import (
     HiringSignal,
     JobOpportunity,
     SourceEvidence,
+    SourceRegistry,
 )
 from app.models.m5 import (
     CompanyAssessment,
@@ -46,4 +47,5 @@ __all__ = [
     "ResearchRun",
     "RetrievalRecord",
     "SourceEvidence",
+    "SourceRegistry",
 ]

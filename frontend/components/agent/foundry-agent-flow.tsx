@@ -10,19 +10,24 @@ import {
 } from "@/components/agent/candidate-input-card";
 import { ProcessingState } from "@/components/agent/processing-state";
 import { ResultsView } from "@/components/agent/results-view";
-import { DEMO_STARTUP_RESULTS } from "@/components/agent/demo-results";
+import type { PipelineResult } from "@/lib/pipeline";
 
 type FlowStep = "signin" | "input" | "processing" | "results";
 
 const EMPTY_INPUT: CandidateRunInput = {
   linkedinUrl: "",
   resume: null,
+  dataMode: "real",
+  fundingWindowDays: 30,
 };
 
 export function FoundryAgentFlow() {
   const [step, setStep] = useState<FlowStep>("signin");
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [runInput, setRunInput] = useState<CandidateRunInput>(EMPTY_INPUT);
+  const [pipelineResult, setPipelineResult] = useState<PipelineResult | null>(
+    null,
+  );
 
   const handleSignIn = (email: string) => {
     setUserEmail(email);
@@ -32,10 +37,12 @@ export function FoundryAgentFlow() {
   const handleSignOut = () => {
     setUserEmail(null);
     setRunInput(EMPTY_INPUT);
+    setPipelineResult(null);
     setStep("signin");
   };
 
   const handleRunAgent = (input: CandidateRunInput) => {
+    setPipelineResult(null);
     setRunInput(input);
     setStep("processing");
   };
@@ -54,7 +61,7 @@ export function FoundryAgentFlow() {
             <span className="text-[15px] font-semibold tracking-tight text-foreground">
               Foundry
             </span>
-            <Badge variant="warning">Frontend Demo</Badge>
+            <Badge variant="primary">Backend Connected</Badge>
           </div>
 
           {userEmail && (
@@ -88,16 +95,22 @@ export function FoundryAgentFlow() {
           {step === "processing" && (
             <ProcessingState
               input={runInput}
-              onComplete={() => setStep("results")}
+              onComplete={(result) => {
+                setPipelineResult(result);
+                setStep("results");
+              }}
               onCancel={() => setStep("input")}
             />
           )}
 
-          {step === "results" && (
+          {step === "results" && pipelineResult && (
             <ResultsView
               input={runInput}
-              results={DEMO_STARTUP_RESULTS}
-              onResetSearch={() => setStep("input")}
+              pipelineResult={pipelineResult}
+              onResetSearch={() => {
+                setPipelineResult(null);
+                setStep("input");
+              }}
             />
           )}
         </PageContainer>

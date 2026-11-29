@@ -38,6 +38,14 @@ def discover_company_founders(
         valid_profile_url = validate_http_url(dto.public_profile_url)
         has_evidence = len(dto.evidence) > 0
         verification_status = dto.verification_status if has_evidence else "unverified"
+        public_email = dto.public_email.strip()[:255] if dto.public_email and dto.public_email.strip() else None
+        contact_status = (
+            dto.contact_verification_status
+            if public_email and dto.contact_verification_status in {
+                "published_on_official_source", "provider_verified", "unverified", "not_found"
+            }
+            else ("unverified" if public_email else "not_found")
+        )
 
         existing = db.scalar(
             select(Founder).where(
@@ -61,6 +69,9 @@ def discover_company_founders(
 
             if valid_profile_url and not existing.public_profile_url:
                 existing.public_profile_url = valid_profile_url
+            if public_email and not existing.public_email:
+                existing.public_email = public_email
+                existing.contact_verification_status = contact_status
             if dto.biography and not existing.biography:
                 existing.biography = dto.biography
 
@@ -80,8 +91,10 @@ def discover_company_founders(
             normalized_name=norm_name,
             role_title=dto.role_title.strip()[:255] if dto.role_title else None,
             public_profile_url=valid_profile_url,
+            public_email=public_email,
             biography=dto.biography,
             verification_status=verification_status,
+            contact_verification_status=contact_status,
             data_origin=dto.data_origin,
         )
         db.add(founder)

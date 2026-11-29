@@ -50,9 +50,19 @@ function defaultIntentForOpportunity(
   return "general_interest";
 }
 
-export function OutreachWorkspacePanel() {
-  const [candidateIdInput, setCandidateIdInput] = useState("");
-  const [matchingRunIdInput, setMatchingRunIdInput] = useState("");
+interface OutreachWorkspacePanelProps {
+  initialCandidateId?: string;
+  initialMatchingRunId?: string;
+}
+
+export function OutreachWorkspacePanel({
+  initialCandidateId = "",
+  initialMatchingRunId = "",
+}: OutreachWorkspacePanelProps) {
+  const [candidateIdInput, setCandidateIdInput] = useState(initialCandidateId);
+  const [matchingRunIdInput, setMatchingRunIdInput] = useState(
+    initialMatchingRunId,
+  );
   const [matches, setMatches] = useState<MatchResultSummary[]>([]);
   const [selectedMatchId, setSelectedMatchId] = useState<string>("");
   const [founders, setFounders] = useState<CompanyFounderItem[]>([]);
@@ -104,27 +114,29 @@ export function OutreachWorkspacePanel() {
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
     let active = true;
-    listOutreachDrafts({ limit: 20, offset: 0 })
+    listOutreachDrafts({ limit: 20, offset: 0 }, controller.signal)
       .then((res) => {
         if (active) setSavedDrafts(res.items);
       })
       .catch(() => {
-        if (active) setSavedDrafts([]);
+        if (active && !controller.signal.aborted) setSavedDrafts([]);
       });
     return () => {
       active = false;
+      controller.abort();
     };
   }, []);
 
-  const handleLoadRun = async () => {
-    const runId = matchingRunIdInput.trim();
-    if (!runId) return;
+  const loadRunById = useCallback(async (runId: string) => {
+    const trimmed = runId.trim();
+    if (!trimmed) return;
     setLoadingMatches(true);
     setErrorMessage(null);
     setFeedbackMessage(null);
     try {
-      const res = await getMatchingRunResults(runId);
+      const res = await getMatchingRunResults(trimmed);
       setMatches(res.items);
       if (res.items.length > 0) {
         const first = res.items[0];
@@ -147,6 +159,58 @@ export function OutreachWorkspacePanel() {
     } finally {
       setLoadingMatches(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (!initialMatchingRunId) return;
+    const controller = new AbortController();
+    let active = true;
+
+    Promise.resolve()
+      .then(async () => {
+        if (!active) return;
+        setLoadingMatches(true);
+        setErrorMessage(null);
+        const res = await getMatchingRunResults(initialMatchingRunId);
+        if (!active) return;
+        setMatches(res.items);
+        if (res.items.length > 0) {
+          const first = res.items[0];
+          setSelectedMatchId(first.match_id);
+          setIntent(defaultIntentForOpportunity(first.opportunity_type));
+          const founderRes = await getCompanyFounders(
+            first.company_id,
+            controller.signal,
+          );
+          if (!active) return;
+          setFounders(founderRes.items);
+          setSelectedFounderId(founderRes.items[0]?.id ?? "");
+        } else {
+          setSelectedMatchId("");
+          setFounders([]);
+          setSelectedFounderId("");
+        }
+      })
+      .catch((err) => {
+        if (!active || controller.signal.aborted) return;
+        setErrorMessage(
+          err instanceof ApiRequestError
+            ? `${err.code}: ${err.message}`
+            : "Unable to load matching run results from backend.",
+        );
+      })
+      .finally(() => {
+        if (active) setLoadingMatches(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [initialMatchingRunId]);
+
+  const handleLoadRun = () => {
+    void loadRunById(matchingRunIdInput);
   };
 
   const handleSelectMatch = async (matchId: string) => {
@@ -295,12 +359,16 @@ export function OutreachWorkspacePanel() {
         <div className="grid gap-3 rounded-[var(--radius-control)] border border-border p-4">
           <div className="grid gap-3 sm:grid-cols-3">
             <Input
+              id="outreach-candidate-id"
+              name="candidate_id"
               label="Candidate ID"
               placeholder="UUID from /api/runs"
               value={candidateIdInput}
               onChange={(e) => setCandidateIdInput(e.target.value)}
             />
             <Input
+              id="outreach-matching-run-id"
+              name="matching_run_id"
               label="Matching Run ID"
               placeholder="UUID from /api/matching-runs"
               value={matchingRunIdInput}
@@ -319,9 +387,11 @@ export function OutreachWorkspacePanel() {
 
           {matches.length > 0 && (
             <div className="grid gap-3 border-t border-border pt-3 sm:grid-cols-3">
-              <label className="grid gap-1.5 text-[13px]">
+              <label htmlFor="outreach-company-match" className="grid gap-1.5 text-[13px]">
                 <span className="font-medium text-foreground">Company match</span>
                 <select
+                  id="outreach-company-match"
+                  name="company_match"
                   className="h-9 rounded-[var(--radius-control)] border border-border bg-surface px-2.5 text-[13px] text-foreground"
                   value={selectedMatchId}
                   onChange={(e) => void handleSelectMatch(e.target.value)}
@@ -334,9 +404,11 @@ export function OutreachWorkspacePanel() {
                 </select>
               </label>
 
-              <label className="grid gap-1.5 text-[13px]">
+              <label htmlFor="outreach-founder" className="grid gap-1.5 text-[13px]">
                 <span className="font-medium text-foreground">Founder</span>
                 <select
+                  id="outreach-founder"
+                  name="founder_id"
                   className="h-9 rounded-[var(--radius-control)] border border-border bg-surface px-2.5 text-[13px] text-foreground"
                   value={selectedFounderId}
                   onChange={(e) => setSelectedFounderId(e.target.value)}
@@ -354,9 +426,11 @@ export function OutreachWorkspacePanel() {
                 </select>
               </label>
 
-              <label className="grid gap-1.5 text-[13px]">
+              <label htmlFor="outreach-intent" className="grid gap-1.5 text-[13px]">
                 <span className="font-medium text-foreground">Outreach intent</span>
                 <select
+                  id="outreach-intent"
+                  name="outreach_intent"
                   className="h-9 rounded-[var(--radius-control)] border border-border bg-surface px-2.5 text-[13px] text-foreground"
                   value={intent}
                   onChange={(e) => setIntent(e.target.value as OutreachIntent)}
@@ -452,12 +526,16 @@ export function OutreachWorkspacePanel() {
             )}
 
             <Input
+              id="outreach-draft-subject"
+              name="subject"
               label="Subject"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
               disabled={!isEditable || mutating}
             />
             <Textarea
+              id="outreach-draft-body"
+              name="body"
               label="Email body"
               value={body}
               onChange={(e) => setBody(e.target.value)}

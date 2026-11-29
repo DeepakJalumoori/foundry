@@ -24,10 +24,11 @@ class Settings(BaseSettings):
 
     ai_provider: Literal["demo", "gemini"] = "demo"
     gemini_api_key: str | None = Field(default=None, repr=False)
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.8-flash"
     llm_timeout_seconds: float = 30.0
     llm_max_retries: int = 1
     demo_mode: bool = False
+    data_mode: Literal["real", "demo", "test"] = "demo"
 
     discovery_provider: str = "demo"
     company_research_provider: str = "demo"
@@ -36,6 +37,11 @@ class Settings(BaseSettings):
     founder_provider: str = "demo"
     provider_timeout_seconds: float = 15.0
     provider_max_retries: int = 1
+    default_funding_window_days: int = 30
+    http_user_agent: str = "FoundryResearchAgent/0.1 (research@foundry.local)"
+    http_rate_limit_seconds: float = 0.25
+    recentfunding_api_key: str | None = Field(default=None, repr=False)
+    crunchbase_api_key: str | None = Field(default=None, repr=False)
 
     matching_scoring_version: str = "fit_v1"
     matching_ranking_version: str = "rank_v2"

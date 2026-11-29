@@ -1,6 +1,7 @@
 export interface ResumeFileMeta {
   name: string;
   sizeBytes: number;
+  file?: File;
 }
 
 export interface ProfileFormData {

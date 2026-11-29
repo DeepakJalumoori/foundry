@@ -201,3 +201,15 @@ RESEARCH_PROVIDER=demo
 MAX_RESUME_SIZE_MB=5
 CORS_ORIGINS=http://localhost:3000
 ```
+
+
+---
+
+## 9. Real-World Data Sources & Mode Separation (2026-11-28)
+
+- **Source Registry (`source_registry` + `GET /api/sources`):** Tracks source ID, access method (`public_api`, `rss_feed`, `public_html`, `licensed_api`, `blocked`), auth requirement, configuration status, rate limits, terms notes, and live health (`healthy`, `degraded`, `blocked`, `unconfigured`).
+- **Active Public Adapters (`app/providers/real/`):**
+  - Discovery & Funding: `yc_oss` (unofficial community dataset), `sec_edgar` (official SEC Form D), `techcrunch_rss`, `eu_startups_rss`, `geekwire_rss`, `inc42_rss`.
+  - Jobs & Hiring: `greenhouse`, `lever`, `ashby` (official public board APIs), `remotive`, `remoteok`.
+  - Company & Founders: `official_website` (polite public HTML for `/`, `/about`, `/team`, `/careers`; extracts `mailto:` emails only when explicitly published on the official domain).
+- **Explicit Modes (`DATA_MODE`):** `real` mode uses only real adapters and raises `502 REAL_DISCOVERY_UNAVAILABLE` if all fail—never silently falling back to `demo`. `demo` and `test` modes use deterministic `Demo*` providers and isolated SQLite databases.

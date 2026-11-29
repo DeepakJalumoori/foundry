@@ -16,12 +16,22 @@ def test_settings(tmp_path: Path) -> Settings:
     upload_dir = tmp_path / "uploads"
     upload_dir.mkdir(parents=True, exist_ok=True)
     return Settings(
+        _env_file=None,
         app_name="Foundry Test",
         app_version="0.1.0",
         database_url=f"sqlite:///{db_path.as_posix()}",
         cors_origins="http://localhost:3000",
         max_resume_size_mb=1,
         upload_dir=upload_dir,
+        ai_provider="demo",
+        gemini_api_key=None,
+        demo_mode=False,
+        data_mode="demo",
+        discovery_provider="demo",
+        company_research_provider="demo",
+        funding_provider="demo",
+        hiring_signal_provider="demo",
+        founder_provider="demo",
     )
 
 

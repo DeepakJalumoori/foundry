@@ -79,6 +79,8 @@ def run_company_research(
         company.tech_stack = list(dict.fromkeys([*(company.tech_stack or []), *dto.tech_stack]))
     if dto.business_model:
         company.business_model = dto.business_model
+    if dto.company_contact_email and not company.company_contact_email:
+        company.company_contact_email = dto.company_contact_email[:255]
 
     company.research_status = status
     company.last_researched_at = now

@@ -1,6 +1,6 @@
 # Foundry — Progress Log
 
-**Last updated:** 2026-11-27 | **Project status:** **M6 complete** (evidence-grounded founder outreach generation, structured claim validation, prompt-injection & concurrency protection, human review/approval lifecycle, version history, and frontend outreach workspace); **119 backend `pytest` tests passing** (100 M1–M5 + 19 M6).
+**Last updated:** 2026-11-28 | **Project status:** **M1–M6 + Real-World Data Integration & Production-Readiness complete**; **135 backend `pytest` tests passing**, **4 frontend unit tests passing**, **0 ESLint/TypeScript errors/warnings**, and **live real-mode browser E2E verified** (live Gemini API verification blocked pending `backend/.env` creation).
 
 ---
 
@@ -91,3 +91,18 @@ Foundry is a **simple AI-powered job search agent** for candidates targeting **p
 ## 5. Next milestone
 
 - **M2 — Backend foundation and persistence:** Scaffold `Foundry/backend/` using Python 3.12 or 3.13, FastAPI, Pydantic v2, SQLAlchemy + SQLite, minimal `/api/auth/login`, `/api/health`, and `pytest` suite.
+
+
+---
+
+## 6. Real-World Data Integration & Full Frontend-Backend Repair (2026-11-28)
+
+- **Backend Real-World Adapters (`app/providers/http_client.py`, `app/providers/source_registry.py`, `app/providers/real/`):**
+  - **Implemented & Verified:** `YCOSSAdapter` (unofficial `yc-oss.github.io` dataset), `SecEdgarAdapter` (`efts.sec.gov` Form D), `RssFundingAdapter` (TechCrunch Startups, EU-Startups, GeekWire, Inc42 RSS with `7`/`30`/`90`/`180` day windows, explicit amount extraction only, `reported` vs `fundraising_intent`), `RealJobBoardsAdapter` (Remotive, Remote OK, Greenhouse, Lever, Ashby public APIs with 90-day freshness), and `OfficialSiteAdapter` (polite `/`, `/about`, `/team`, `/careers` inspection; extracts only explicitly published `mailto:` addresses on the company domain).
+  - **Blocked / Unconfigured (Documented in `source_registry` & `GET /api/sources`):** `finsmes_rss` (HTTP 403 WAF), `entrackr_rss` (HTTP 404), `wellfound` & `linkedin` (scraping restricted), `crunchbase`, `dealroom`, `recentfunding` (require commercial/paid API keys; no secrets stored in DB).
+  - **Database Migrations (`20261128_0007` → `20261128_0008`):** `0007` added `source_registry` table, `source_provider` on `source_evidence`, `funding_state` + `publication_date` on `funding_events`, and `public_email` + `contact_verification_status` on `founders`. `0008` added `company_contact_email` on `companies` and cleared generic support/info emails from `founders.public_email`.
+  - **Founder/Company Email Separation & Security:** `OfficialSiteAdapter` strictly separates generic company mailboxes (`support@`, `info@`, `hello@`, `contact@`, etc.) onto `company_contact_email`, extracts two-line HTML founder cards cleanly without trailing `Co` tokens, and `PoliteHttpClient` enforces SSRF protection (`validate_public_http_url`) blocking private/loopback/metadata IPs.
+  - **Mode Separation:** `DATA_MODE` (`real` | `demo` | `test`) and per-request `data_mode` never silently fall back to demo when real discovery fails (`502 REAL_DISCOVERY_UNAVAILABLE`).
+- **Frontend End-to-End Integration (`Foundry/frontend/`):**
+  - Preserved browser `File` upload in `ResumeUploadCard`, replaced simulated progress in `ProcessingState` with `runFoundryPipeline` (`frontend/lib/pipeline.ts`), rendered real backend `ResultsView` with `company_contact_email`, `funding_state`, `contact_verification_status`, and `Demo provider` vs `Live data` badges, and auto-populated `OutreachWorkspacePanel` with `initialCandidateId` and `initialMatchingRunId`.
+- **Verification:** `134` backend `pytest` tests passed; `4` frontend unit tests passed; `eslint` (0 errors, 0 warnings), `tsc --noEmit`, and `next build --webpack` passed; live Chrome E2E in `DATA_MODE=real` discovered 10 real companies (`LiteLLM` with 6 active Ashby postings and clean founders `Krrish Dholakia` & `Ishaan Jaffer`, `Codingal` with separated `support@codingal.com`, and 5 recently funded TechCrunch RSS startups) and completed full outreach edit/review/approve/archive with 0 console errors.

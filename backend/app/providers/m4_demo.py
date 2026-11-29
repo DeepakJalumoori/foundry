@@ -395,7 +395,64 @@ class DemoFounderProvider(FounderProvider):
         return []
 
 
+from app.providers.real.m4_real import (
+    RealCompanyResearchProvider,
+    RealFounderProvider,
+    RealFundingProvider,
+    RealHiringSignalProvider,
+    RealProviderBundle,
+    RealStartupDiscoveryProvider,
+)
+
+
+def resolve_effective_data_mode(settings: Settings, requested_mode: str | None = None) -> str:
+    """Resolve effective data mode ('real' or 'demo') without silent demo fallback."""
+    if requested_mode in {"real", "demo"}:
+        return requested_mode
+    if settings.data_mode == "real" or settings.discovery_provider == "real":
+        return "real"
+    if settings.demo_mode or settings.data_mode in {"demo", "test"}:
+        return "demo"
+    return "demo"
+
+
+def build_m4_provider_set(
+    settings: Settings,
+    *,
+    requested_mode: str | None = None,
+) -> tuple[
+    StartupDiscoveryProvider,
+    CompanyResearchProvider,
+    FundingProvider,
+    HiringSignalProvider,
+    FounderProvider,
+    RealProviderBundle | None,
+]:
+    """Construct a coordinated set of M4 providers for the resolved mode."""
+    mode = resolve_effective_data_mode(settings, requested_mode)
+    if mode == "real":
+        bundle = RealProviderBundle(settings)
+        return (
+            RealStartupDiscoveryProvider(bundle),
+            RealCompanyResearchProvider(bundle),
+            RealFundingProvider(bundle),
+            RealHiringSignalProvider(bundle),
+            RealFounderProvider(bundle),
+            bundle,
+        )
+    return (
+        get_discovery_provider(settings),
+        get_company_research_provider(settings),
+        get_funding_provider(settings),
+        get_hiring_signal_provider(settings),
+        get_founder_provider(settings),
+        None,
+    )
+
+
 def get_discovery_provider(settings: Settings) -> StartupDiscoveryProvider:
+    if settings.data_mode == "real" or settings.discovery_provider == "real":
+        return RealStartupDiscoveryProvider(RealProviderBundle(settings))
     if settings.demo_mode or settings.discovery_provider == "demo":
         return DemoStartupDiscoveryProvider()
     raise M4ProviderError(
@@ -406,6 +463,8 @@ def get_discovery_provider(settings: Settings) -> StartupDiscoveryProvider:
 
 
 def get_company_research_provider(settings: Settings) -> CompanyResearchProvider:
+    if settings.data_mode == "real" or settings.company_research_provider == "real":
+        return RealCompanyResearchProvider(RealProviderBundle(settings))
     if settings.demo_mode or settings.company_research_provider == "demo":
         return DemoCompanyResearchProvider()
     raise M4ProviderError(
@@ -416,6 +475,8 @@ def get_company_research_provider(settings: Settings) -> CompanyResearchProvider
 
 
 def get_funding_provider(settings: Settings) -> FundingProvider:
+    if settings.data_mode == "real" or settings.funding_provider == "real":
+        return RealFundingProvider(RealProviderBundle(settings))
     if settings.demo_mode or settings.funding_provider == "demo":
         return DemoFundingProvider()
     raise M4ProviderError(
@@ -426,6 +487,8 @@ def get_funding_provider(settings: Settings) -> FundingProvider:
 
 
 def get_hiring_signal_provider(settings: Settings) -> HiringSignalProvider:
+    if settings.data_mode == "real" or settings.hiring_signal_provider == "real":
+        return RealHiringSignalProvider(RealProviderBundle(settings))
     if settings.demo_mode or settings.hiring_signal_provider == "demo":
         return DemoHiringSignalProvider()
     raise M4ProviderError(
@@ -436,6 +499,8 @@ def get_hiring_signal_provider(settings: Settings) -> HiringSignalProvider:
 
 
 def get_founder_provider(settings: Settings) -> FounderProvider:
+    if settings.data_mode == "real" or settings.founder_provider == "real":
+        return RealFounderProvider(RealProviderBundle(settings))
     if settings.demo_mode or settings.founder_provider == "demo":
         return DemoFounderProvider()
     raise M4ProviderError(

@@ -55,7 +55,10 @@ export function SignInCard({ onSignIn }: SignInCardProps) {
         <form onSubmit={handleSubmit} noValidate>
           <CardContent className="grid gap-4">
             <Input
+              id="signin-email"
+              name="email"
               type="email"
+              autoComplete="email"
               label="Email address"
               required
               placeholder="you@example.com"

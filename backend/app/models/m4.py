@@ -48,6 +48,7 @@ class SourceEvidence(Base):
     retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utc_now)
     excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
     excerpt_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_provider: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     verification_status: Mapped[str] = mapped_column(String(20), nullable=False, default="unverified")
     data_origin: Mapped[str] = mapped_column(String(16), nullable=False, default="demo")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utc_now)
@@ -133,6 +134,7 @@ class Company(Base):
     official_website: Mapped[str | None] = mapped_column(String(500), nullable=True)
     normalized_domain: Mapped[str | None] = mapped_column(String(255), nullable=True, unique=True, index=True)
     external_id: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    company_contact_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     industry: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
     product_or_service: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -230,6 +232,10 @@ class FundingEvent(Base):
             name="ck_funding_events_verification_status",
         ),
         CheckConstraint(
+            "funding_state IN ('confirmed', 'reported', 'unverified', 'rumor', 'fundraising_intent')",
+            name="ck_funding_events_funding_state",
+        ),
+        CheckConstraint(
             "data_origin IN ('real', 'demo')",
             name="ck_funding_events_data_origin",
         ),
@@ -245,9 +251,11 @@ class FundingEvent(Base):
     )
     dedup_key: Mapped[str] = mapped_column(String(128), nullable=False)
     round_type: Mapped[str] = mapped_column(String(20), nullable=False, default="unknown")
+    funding_state: Mapped[str] = mapped_column(String(24), nullable=False, default="confirmed")
     amount: Mapped[float | None] = mapped_column(Float, nullable=True)
     currency: Mapped[str | None] = mapped_column(String(10), nullable=True)
     announced_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    publication_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     retrieved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utc_now)
     investors: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
     lead_investor: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -368,6 +376,10 @@ class Founder(Base):
             name="ck_founders_verification_status",
         ),
         CheckConstraint(
+            "contact_verification_status IN ('published_on_official_source', 'provider_verified', 'unverified', 'not_found')",
+            name="ck_founders_contact_verification_status",
+        ),
+        CheckConstraint(
             "data_origin IN ('real', 'demo')",
             name="ck_founders_data_origin",
         ),
@@ -385,8 +397,12 @@ class Founder(Base):
     normalized_name: Mapped[str] = mapped_column(String(255), nullable=False)
     role_title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     public_profile_url: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    public_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     biography: Mapped[str | None] = mapped_column(Text, nullable=True)
     verification_status: Mapped[str] = mapped_column(String(20), nullable=False, default="unverified")
+    contact_verification_status: Mapped[str] = mapped_column(
+        String(40), nullable=False, default="not_found"
+    )
     conflict_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     data_origin: Mapped[str] = mapped_column(String(16), nullable=False, default="demo")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utc_now)
@@ -398,3 +414,37 @@ class Founder(Base):
     )
 
     company: Mapped["Company"] = relationship(back_populates="founders")
+
+
+class SourceRegistry(Base):
+    """Tracks external and internal data sources, health, licensing, and rate limits (no secrets)."""
+
+    __tablename__ = "source_registry"
+    __table_args__ = (
+        CheckConstraint(
+            "health_status IN ('healthy', 'degraded', 'blocked', 'unconfigured', 'unknown')",
+            name="ck_source_registry_health_status",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    source_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    source_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    category: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    base_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    access_method: Mapped[str] = mapped_column(String(64), nullable=False)
+    auth_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    is_configured: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    rate_limit_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    terms_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    health_status: Mapped[str] = mapped_column(String(24), nullable=False, default="unknown")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utc_now,
+        onupdate=_utc_now,
+    )

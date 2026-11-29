@@ -42,6 +42,7 @@ class M4Repository:
         publication_date: datetime | None,
         retrieved_at: datetime,
         excerpt: str | None,
+        source_provider: str | None = None,
         verification_status: str,
         data_origin: str,
     ) -> SourceEvidence:
@@ -52,6 +53,8 @@ class M4Repository:
         )
         existing = db.scalar(stmt)
         if existing is not None:
+            if source_provider and not existing.source_provider:
+                existing.source_provider = source_provider
             return existing
 
         ev = SourceEvidence(
@@ -63,6 +66,7 @@ class M4Repository:
             retrieved_at=retrieved_at,
             excerpt=excerpt,
             excerpt_hash=excerpt_hash,
+            source_provider=source_provider,
             verification_status=verification_status,
             data_origin=data_origin,
         )

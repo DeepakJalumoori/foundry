@@ -14,12 +14,15 @@ from app.providers.m4_base import (
     StartupDiscoveryProvider,
 )
 from app.providers.m4_demo import (
+    build_m4_provider_set,
     get_company_research_provider,
     get_discovery_provider,
     get_founder_provider,
     get_funding_provider,
     get_hiring_signal_provider,
+    resolve_effective_data_mode,
 )
+from app.providers.source_registry import record_source_outcome, sync_source_registry
 from app.repositories.m4_repository import M4Repository
 from app.repositories.profile_repository import ProfileRepository
 from app.schemas.candidate_profile import StructuredCandidateProfile
@@ -38,6 +41,8 @@ from app.schemas.m4 import (
     HiringSignalResponse,
     JobOpportunityResponse,
     SourceEvidenceResponse,
+    SourceRegistryItemResponse,
+    SourceRegistryListResponse,
 )
 from app.services.candidate_profile_service import CandidateNotFoundError, ProfileNotFoundError
 from app.services.company_identity import resolve_or_create_company
@@ -172,17 +177,32 @@ def run_startup_discovery_pipeline(
         company_size_range=request.company_size_range,
         candidate_skills=candidate_skills,
         max_companies=request.max_companies,
+        funding_window_days=request.funding_window_days,
     )
 
+    sync_source_registry(db, settings)
     run = M4Repository.create_discovery_run(db, request.candidate_id, request.model_dump(mode="json"))
     M4Repository.mark_discovery_processing(db, run)
 
+    bundle = None
     try:
-        disc_prov = discovery_provider or get_discovery_provider(settings)
-        res_prov = research_provider or get_company_research_provider(settings)
-        fund_prov = funding_provider or get_funding_provider(settings)
-        hire_prov = hiring_provider or get_hiring_signal_provider(settings)
-        found_prov = founder_provider or get_founder_provider(settings)
+        if (
+            discovery_provider is None
+            and research_provider is None
+            and funding_provider is None
+            and hiring_provider is None
+            and founder_provider is None
+        ):
+            disc_prov, res_prov, fund_prov, hire_prov, found_prov, bundle = build_m4_provider_set(
+                settings,
+                requested_mode=request.data_mode,
+            )
+        else:
+            disc_prov = discovery_provider or get_discovery_provider(settings)
+            res_prov = research_provider or get_company_research_provider(settings)
+            fund_prov = funding_provider or get_funding_provider(settings)
+            hire_prov = hiring_provider or get_hiring_signal_provider(settings)
+            found_prov = founder_provider or get_founder_provider(settings)
 
         discovered_dtos = disc_prov.discover_startups(query)
         warnings: list[str] = []
@@ -212,6 +232,10 @@ def run_startup_discovery_pipeline(
                 founder_provider=found_prov,
                 warnings=warnings,
             )
+
+        if bundle is not None:
+            for source_id, success, err_msg, blocked in bundle.source_outcomes:
+                record_source_outcome(db, source_id, success=success, error_message=err_msg, blocked=blocked)
 
         db.commit()
         M4Repository.mark_discovery_completed(db, run, company_ids=company_ids, warnings=warnings)
@@ -282,6 +306,7 @@ def get_company_detail(db: Session, company_id: str) -> CompanyDetailResponse:
         official_website=company.official_website,
         normalized_domain=company.normalized_domain,
         external_id=company.external_id,
+        company_contact_email=company.company_contact_email,
         description=company.description,
         industry=company.industry,
         product_or_service=company.product_or_service,
@@ -350,9 +375,11 @@ def get_company_funding(db: Session, company_id: str) -> CompanyFundingResponse:
                 id=e.id,
                 company_id=e.company_id,
                 round_type=e.round_type,  # type: ignore[arg-type]
+                funding_state=e.funding_state,  # type: ignore[arg-type]
                 amount=e.amount,
                 currency=e.currency,
                 announced_date=e.announced_date,
+                publication_date=e.publication_date,
                 retrieved_at=e.retrieved_at,
                 investors=list(e.investors or []),
                 lead_investor=e.lead_investor,
@@ -443,12 +470,24 @@ def get_company_founders(db: Session, company_id: str) -> CompanyFoundersRespons
                 full_name=f.full_name,
                 role_title=f.role_title,
                 public_profile_url=f.public_profile_url,
+                public_email=f.public_email,
                 biography=f.biography,
                 verification_status=f.verification_status,  # type: ignore[arg-type]
+                contact_verification_status=f.contact_verification_status,  # type: ignore[arg-type]
                 conflict_notes=f.conflict_notes,
                 data_origin=f.data_origin,  # type: ignore[arg-type]
                 evidence=_to_ev_list(ev_map.get(f.id, [])),
             )
             for f in founders
         ],
+    )
+
+
+def list_sources_status(db: Session, settings: Settings) -> SourceRegistryListResponse:
+    """Sync and return the source registry status without exposing any secrets."""
+    rows = sync_source_registry(db, settings)
+    db.commit()
+    return SourceRegistryListResponse(
+        data_mode=resolve_effective_data_mode(settings),
+        items=[SourceRegistryItemResponse.model_validate(r) for r in rows],
     )

@@ -85,3 +85,14 @@ Keep M1 small—focus only on what is needed to accept candidate input, show pro
   3. Extended `LLMProvider` (`DemoLLMProvider` + `GeminiLLMProvider`) and built the 8-node `build_outreach_graph` LangGraph workflow supporting `job_interest`, `exploratory`, and `general_interest` intents.
   4. Exposed `/api/outreach-drafts` CRUD, `PATCH` editing with required `expected_version` optimistic concurrency (`409` on stale versions; `approved`/`archived` drafts immutable), `review`/`approve`/`archive` transitions, `/evidence`, and `/versions` endpoints (no email sending).
   5. Added typed frontend API client (`frontend/lib/api.ts`) and `OutreachWorkspacePanel` in `ResultsView`, verified with **119 passing backend tests** (100 M1–M5 + 19 M6) and frontend `eslint`, `tsc --noEmit`, and `next build --webpack` (live Gemini and browser E2E not performed).
+
+
+---
+
+## M7: Real-World Data Integration & Full End-to-End Delivery (Complete)
+
+- **Deliverables:**
+  1. Implemented `PoliteHttpClient`, `SourceRegistry` (`20261128_0007`), and `GET /api/sources` tracking active, blocked, and unconfigured sources without storing secrets.
+  2. Implemented modular real-world adapters (`yc_oss`, `sec_edgar`, `rss_funding`, `job_boards`, `official_site`) with strict provenance, explicit `real`/`demo`/`test` mode separation (no silent demo fallback), funding states (`confirmed`, `reported`, `unverified`, `rumor`, `fundraising_intent`), 90-day job freshness, and non-fabricated founder contact verification.
+  3. Connected the M1–M6 Next.js frontend to the live backend pipeline (`frontend/lib/pipeline.ts`) with automatic `OutreachWorkspacePanel` initialization.
+  4. Verified with **135 backend `pytest` tests**, **4 frontend unit tests**, `eslint`/`tsc`/`next build --webpack`, Alembic `0001`→`0008` upgrade/downgrade, and **live real-mode Chrome E2E testing** (live Gemini API blocked until `backend/.env` is created).

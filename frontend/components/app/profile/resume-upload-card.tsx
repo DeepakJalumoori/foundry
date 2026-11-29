@@ -50,6 +50,7 @@ export function ResumeUploadCard({ resume, onChange }: ResumeUploadCardProps) {
     onChange({
       name: file.name,
       sizeBytes: file.size,
+      file,
     });
   };
 
@@ -71,14 +72,15 @@ export function ResumeUploadCard({ resume, onChange }: ResumeUploadCardProps) {
           </Badge>
         </div>
         <CardDescription>
-          PDF only, up to 5 MB. Files are validated locally in your browser and
-          are not uploaded or parsed yet.
+          PDF only, up to 5 MB. Validated locally before uploading to the
+          Foundry backend.
         </CardDescription>
       </CardHeader>
       <CardContent className="grid gap-4">
         <input
           ref={fileInputRef}
           id="profile-resume-pdf"
+          name="resume_file"
           type="file"
           accept=".pdf,application/pdf"
           onChange={handleFileChange}
@@ -92,8 +94,7 @@ export function ResumeUploadCard({ resume, onChange }: ResumeUploadCardProps) {
                 {resume.name}
               </p>
               <p className="mt-0.5 text-[12px] text-muted">
-                {formatFileSize(resume.sizeBytes)} · Validated locally (not
-                parsed or uploaded)
+                {formatFileSize(resume.sizeBytes)} · Ready to upload to backend
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">

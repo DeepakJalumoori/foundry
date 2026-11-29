@@ -710,8 +710,12 @@ def _new_concurrent_session_factory(tmp_path: Path, db_name: str):
 
     db_path = tmp_path / db_name
     settings = Settings(
+        _env_file=None,
         database_url=f"sqlite:///{db_path.as_posix()}",
         upload_dir=tmp_path / "uploads",
+        ai_provider="demo",
+        data_mode="demo",
+        gemini_api_key=None,
     )
     engine = create_engine_from_url(settings.database_url)
     Base.metadata.create_all(bind=engine)

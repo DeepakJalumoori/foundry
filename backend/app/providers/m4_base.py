@@ -34,6 +34,7 @@ class DiscoveryQuery:
     company_size_range: str | None = None
     candidate_skills: list[str] = field(default_factory=list)
     max_companies: int = 10
+    funding_window_days: int = 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +88,7 @@ class CompanyResearchDTO:
     employee_range: str | None = None
     tech_stack: list[str] = field(default_factory=list)
     business_model: str | None = None
+    company_contact_email: str | None = None
     summary: str | None = None
     claims: list[ResearchClaimDTO] = field(default_factory=list)
     status: ResearchStatus = "completed"
@@ -100,9 +102,11 @@ class FundingEventDTO:
     """Raw funding event returned by a FundingProvider."""
 
     round_type: CompanyStage = "unknown"
+    funding_state: str = "confirmed"
     amount: float | None = None
     currency: str | None = None
     announced_date: datetime | None = None
+    publication_date: datetime | None = None
     retrieved_at: datetime | None = None
     investors: list[str] = field(default_factory=list)
     lead_investor: str | None = None
@@ -163,8 +167,10 @@ class FounderDTO:
     full_name: str
     role_title: str | None = None
     public_profile_url: str | None = None
+    public_email: str | None = None
     biography: str | None = None
     verification_status: VerificationStatus = "unverified"
+    contact_verification_status: str = "not_found"
     data_origin: DataOrigin = "demo"
     evidence: list[SourceEvidenceInput] = field(default_factory=list)
 

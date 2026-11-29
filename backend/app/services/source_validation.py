@@ -53,6 +53,7 @@ def persist_and_link_evidence(
             publication_date=ensure_utc(item.publication_date),
             retrieved_at=ensure_utc(item.retrieved_at) or datetime.now(UTC),
             excerpt=item.excerpt.strip()[:2000] if item.excerpt else None,
+            source_provider=item.source_provider,
             verification_status=item.verification_status,
             data_origin=item.data_origin,
         )

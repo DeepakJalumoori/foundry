@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 import json
 import logging
 import re
+import time
 from typing import Any
 
 from google import genai
@@ -651,7 +652,7 @@ class GeminiLLMProvider(LLMProvider):
         self,
         *,
         api_key: str | None,
-        model_name: str = "gemini-2.5-flash",
+        model_name: str = "gemini-3.8-flash",
         timeout_seconds: float = 30.0,
         max_retries: int = 1,
         client: Any | None = None,
@@ -688,91 +689,25 @@ class GeminiLLMProvider(LLMProvider):
                 status_code=422,
             )
 
-        client = self._get_client()
-        config = types.GenerateContentConfig(
-            system_instruction=_EXTRACTION_SYSTEM_PROMPT,
-            response_mime_type="application/json",
-            response_schema=schema,
-            temperature=0.1,
-        )
-
         logger.info(
             "Requesting Gemini structured profile extraction (model=%s, text_length=%d)",
             self.model_name,
             len(resume_text),
         )
-
-        last_error: LLMProviderError | None = None
-        for attempt in range(self.max_retries + 1):
-            try:
-                response = client.models.generate_content(
-                    model=self.model_name,
-                    contents=resume_text,
-                    config=config,
-                )
-                raw_text = getattr(response, "text", None)
-                if not raw_text or not isinstance(raw_text, str):
-                    raise LLMProviderError(
-                        "LLM_INVALID_OUTPUT",
-                        "LLM provider returned an empty or non-text response.",
-                    )
-
-                try:
-                    profile = schema.model_validate_json(raw_text)
-                except ValidationError as exc:
-                    raise LLMProviderError(
-                        "LLM_INVALID_OUTPUT",
-                        "LLM output failed structured candidate profile validation.",
-                    ) from exc
-
-                return LLMProfileExtractionResult(
-                    profile=profile,
-                    provider_name=self.provider_name,
-                    model_name=self.model_name,
-                    data_origin="real",
-                    warnings=[],
-                )
-            except LLMProviderError as exc:
-                if exc.code == "LLM_INVALID_OUTPUT":
-                    raise
-                last_error = exc
-            except TimeoutError as exc:
-                last_error = LLMProviderError(
-                    "LLM_TIMEOUT",
-                    "LLM provider request timed out.",
-                    status_code=504,
-                )
-                logger.warning("Gemini extraction timed out on attempt %d", attempt + 1)
-                if attempt >= self.max_retries:
-                    raise last_error from exc
-            except genai_errors.APIError as exc:
-                status = getattr(exc, "code", None)
-                if status == 429:
-                    last_error = LLMProviderError(
-                        "LLM_RATE_LIMITED",
-                        "LLM provider rate limit exceeded. Please try again later.",
-                        status_code=429,
-                    )
-                    logger.warning("Gemini rate limit hit on attempt %d", attempt + 1)
-                    if attempt >= self.max_retries:
-                        raise last_error from exc
-                else:
-                    logger.warning("Gemini API error (status=%s)", status)
-                    raise LLMProviderError(
-                        "LLM_PROVIDER_ERROR",
-                        "LLM provider returned an upstream API error.",
-                        status_code=502,
-                    ) from exc
-            except Exception as exc:
-                logger.warning("Unexpected Gemini provider failure (%s)", type(exc).__name__)
-                raise LLMProviderError(
-                    "LLM_PROVIDER_ERROR",
-                    "LLM provider request failed due to a network or client error.",
-                    status_code=502,
-                ) from exc
-
-        assert last_error is not None
-        raise last_error
+        profile = self._generate_structured_json(
+            system_instruction=_EXTRACTION_SYSTEM_PROMPT,
+            user_prompt=resume_text,
+            schema=schema,
+            validation_error_detail="LLM output failed structured candidate profile validation.",
+            temperature=0.1,
+        )
+        return LLMProfileExtractionResult(
+            profile=profile,
+            provider_name=self.provider_name,
+            model_name=self.model_name,
+            data_origin="real",
+            warnings=[],
+        )
 
     def _generate_structured_json(
         self,
@@ -781,13 +716,15 @@ class GeminiLLMProvider(LLMProvider):
         user_prompt: str,
         schema: type[Any],
         validation_error_detail: str,
+        temperature: float = 0.2,
+        retry_invalid_output: bool = False,
     ) -> Any:
         client = self._get_client()
         config = types.GenerateContentConfig(
             system_instruction=system_instruction,
             response_mime_type="application/json",
             response_schema=schema,
-            temperature=0.2,
+            temperature=temperature,
         )
 
         last_error: LLMProviderError | None = None
@@ -812,11 +749,11 @@ class GeminiLLMProvider(LLMProvider):
                         validation_error_detail,
                     ) from exc
             except LLMProviderError as exc:
-                if exc.code == "LLM_INVALID_OUTPUT":
-                    raise
                 last_error = exc
-                if attempt >= self.max_retries:
-                    raise
+                if exc.code == "LLM_INVALID_OUTPUT" and retry_invalid_output and attempt < self.max_retries:
+                    time.sleep(min(0.5 * (2**attempt), 2.0))
+                    continue
+                raise
             except TimeoutError as exc:
                 last_error = LLMProviderError(
                     "LLM_TIMEOUT",
@@ -826,23 +763,54 @@ class GeminiLLMProvider(LLMProvider):
                 logger.warning("Gemini request timed out on attempt %d", attempt + 1)
                 if attempt >= self.max_retries:
                     raise last_error from exc
+                time.sleep(min(0.5 * (2**attempt), 2.0))
             except genai_errors.APIError as exc:
                 status = getattr(exc, "code", None)
+                if status in {401, 403}:
+                    raise LLMProviderError(
+                        "LLM_AUTH_ERROR",
+                        "Gemini API authentication failed. Verify GEMINI_API_KEY configuration.",
+                        status_code=502,
+                    ) from exc
                 if status == 429:
                     last_error = LLMProviderError(
                         "LLM_RATE_LIMITED",
                         "LLM provider rate limit exceeded. Please try again later.",
                         status_code=429,
                     )
+                    logger.warning("Gemini rate limit hit on attempt %d", attempt + 1)
                     if attempt >= self.max_retries:
                         raise last_error from exc
+                    time.sleep(min(0.5 * (2**attempt), 2.0))
+                elif status in {500, 502, 503, 504}:
+                    last_error = LLMProviderError(
+                        "LLM_PROVIDER_ERROR",
+                        "LLM provider returned an upstream API error.",
+                        status_code=502,
+                    )
+                    logger.warning("Gemini transient API error (status=%s) on attempt %d", status, attempt + 1)
+                    if attempt >= self.max_retries:
+                        raise last_error from exc
+                    time.sleep(min(0.5 * (2**attempt), 2.0))
                 else:
+                    logger.warning("Gemini API error (status=%s)", status)
                     raise LLMProviderError(
                         "LLM_PROVIDER_ERROR",
                         "LLM provider returned an upstream API error.",
                         status_code=502,
                     ) from exc
             except Exception as exc:
+                if "timeout" in type(exc).__name__.lower():
+                    last_error = LLMProviderError(
+                        "LLM_TIMEOUT",
+                        "LLM provider request timed out.",
+                        status_code=504,
+                    )
+                    logger.warning("Gemini request timed out (%s) on attempt %d", type(exc).__name__, attempt + 1)
+                    if attempt >= self.max_retries:
+                        raise last_error from exc
+                    time.sleep(min(0.5 * (2**attempt), 2.0))
+                    continue
                 logger.warning("Unexpected Gemini request failure (%s)", type(exc).__name__)
                 raise LLMProviderError(
                     "LLM_PROVIDER_ERROR",
@@ -939,228 +907,21 @@ class GeminiLLMProvider(LLMProvider):
         system_msg = str(messages[0].content)
         human_msg = str(messages[1].content)
 
-        client = self._get_client()
-        config = types.GenerateContentConfig(
-            system_instruction=system_msg,
-            response_mime_type="application/json",
-            response_schema=StructuredCompanyAssessment,
-            temperature=0.1,
-        )
-
         logger.info(
             "Requesting Gemini candidate-company assessment (model=%s, evidence_count=%d)",
             self.model_name,
             len(retrieved_evidence),
         )
-
-        last_error: LLMProviderError | None = None
-        for attempt in range(self.max_retries + 1):
-            try:
-                response = client.models.generate_content(
-                    model=self.model_name,
-                    contents=human_msg,
-                    config=config,
-                )
-                raw_text = getattr(response, "text", None)
-                if not raw_text or not isinstance(raw_text, str):
-                    raise LLMProviderError(
-                        "LLM_INVALID_OUTPUT",
-                        "LLM provider returned an empty or non-text assessment response.",
-                    )
-                try:
-                    assessment = StructuredCompanyAssessment.model_validate_json(raw_text)
-                except ValidationError as exc:
-                    raise LLMProviderError(
-                        "LLM_INVALID_OUTPUT",
-                        "LLM output failed StructuredCompanyAssessment validation.",
-                    ) from exc
-
-                return LLMAssessmentResult(
-                    assessment=assessment,
-                    provider_name=self.provider_name,
-                    model_name=self.model_name,
-                    data_origin="real",
-                    warnings=[],
-                )
-            except LLMProviderError as exc:
-                last_error = exc
-                if exc.code == "LLM_INVALID_OUTPUT" and attempt < self.max_retries:
-                    continue
-                if attempt >= self.max_retries:
-                    raise
-            except TimeoutError as exc:
-                last_error = LLMProviderError(
-                    "LLM_TIMEOUT",
-                    "LLM provider request timed out.",
-                    status_code=504,
-                )
-                logger.warning("Gemini assessment timed out on attempt %d", attempt + 1)
-                if attempt >= self.max_retries:
-                    raise last_error from exc
-            except genai_errors.APIError as exc:
-                status = getattr(exc, "code", None)
-                if status == 429:
-                    last_error = LLMProviderError(
-                        "LLM_RATE_LIMITED",
-                        "LLM provider rate limit exceeded. Please try again later.",
-                        status_code=429,
-                    )
-                    if attempt >= self.max_retries:
-                        raise last_error from exc
-                else:
-                    raise LLMProviderError(
-                        "LLM_PROVIDER_ERROR",
-                        "LLM provider returned an upstream API error.",
-                        status_code=502,
-                    ) from exc
-            except Exception as exc:
-                logger.warning("Unexpected Gemini assessment failure (%s)", type(exc).__name__)
-                raise LLMProviderError(
-                    "LLM_PROVIDER_ERROR",
-                    "LLM provider request failed due to a network or client error.",
-                    status_code=502,
-                ) from exc
-
-        assert last_error is not None
-        raise last_error
-
-    def _generate_structured_json(
-        self,
-        *,
-        system_instruction: str,
-        user_prompt: str,
-        schema: type[Any],
-        validation_error_detail: str,
-    ) -> Any:
-        client = self._get_client()
-        config = types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            response_mime_type="application/json",
-            response_schema=schema,
-            temperature=0.2,
+        assessment = self._generate_structured_json(
+            system_instruction=system_msg,
+            user_prompt=human_msg,
+            schema=StructuredCompanyAssessment,
+            validation_error_detail="LLM output failed StructuredCompanyAssessment validation.",
+            temperature=0.1,
+            retry_invalid_output=True,
         )
-
-        last_error: LLMProviderError | None = None
-        for attempt in range(self.max_retries + 1):
-            try:
-                response = client.models.generate_content(
-                    model=self.model_name,
-                    contents=user_prompt,
-                    config=config,
-                )
-                raw_text = getattr(response, "text", None)
-                if not raw_text or not isinstance(raw_text, str):
-                    raise LLMProviderError(
-                        "LLM_INVALID_OUTPUT",
-                        "LLM provider returned an empty or non-text response.",
-                    )
-                try:
-                    return schema.model_validate_json(raw_text)
-                except ValidationError as exc:
-                    raise LLMProviderError(
-                        "LLM_INVALID_OUTPUT",
-                        validation_error_detail,
-                    ) from exc
-            except LLMProviderError as exc:
-                if exc.code == "LLM_INVALID_OUTPUT":
-                    raise
-                last_error = exc
-                if attempt >= self.max_retries:
-                    raise
-            except TimeoutError as exc:
-                last_error = LLMProviderError(
-                    "LLM_TIMEOUT",
-                    "LLM provider request timed out.",
-                    status_code=504,
-                )
-                logger.warning("Gemini request timed out on attempt %d", attempt + 1)
-                if attempt >= self.max_retries:
-                    raise last_error from exc
-            except genai_errors.APIError as exc:
-                status = getattr(exc, "code", None)
-                if status == 429:
-                    last_error = LLMProviderError(
-                        "LLM_RATE_LIMITED",
-                        "LLM provider rate limit exceeded. Please try again later.",
-                        status_code=429,
-                    )
-                    if attempt >= self.max_retries:
-                        raise last_error from exc
-                else:
-                    raise LLMProviderError(
-                        "LLM_PROVIDER_ERROR",
-                        "LLM provider returned an upstream API error.",
-                        status_code=502,
-                    ) from exc
-            except Exception as exc:
-                logger.warning("Unexpected Gemini request failure (%s)", type(exc).__name__)
-                raise LLMProviderError(
-                    "LLM_PROVIDER_ERROR",
-                    "LLM provider request failed due to a network or client error.",
-                    status_code=502,
-                ) from exc
-
-        assert last_error is not None
-        raise last_error
-
-    def build_outreach_strategy(
-        self,
-        *,
-        outreach_intent: OutreachIntent,
-        candidate_context: dict[str, Any],
-        company_context: dict[str, Any],
-        founder_context: dict[str, Any],
-        retrieved_evidence: list[RetrievedEvidenceItem],
-    ) -> LLMOutreachStrategyResult:
-        evidence_block = self._format_evidence_block(retrieved_evidence)
-        prompt_messages = _OUTREACH_STRATEGY_PROMPT_TEMPLATE.format_messages(
-            outreach_intent=outreach_intent,
-            candidate_json=json.dumps(candidate_context, ensure_ascii=True, default=str),
-            company_json=json.dumps(company_context, ensure_ascii=True, default=str),
-            founder_json=json.dumps(founder_context, ensure_ascii=True, default=str),
-            evidence_block=evidence_block,
-        )
-        strategy = self._generate_structured_json(
-            system_instruction=str(prompt_messages[0].content),
-            user_prompt=str(prompt_messages[1].content),
-            schema=OutreachStrategy,
-            validation_error_detail="LLM output failed structured OutreachStrategy validation.",
-        )
-        return LLMOutreachStrategyResult(
-            strategy=strategy,
-            provider_name=self.provider_name,
-            model_name=self.model_name,
-            data_origin="real",
-            warnings=[],
-        )
-
-    def generate_outreach_draft(
-        self,
-        *,
-        outreach_intent: OutreachIntent,
-        strategy: OutreachStrategy,
-        candidate_context: dict[str, Any],
-        company_context: dict[str, Any],
-        founder_context: dict[str, Any],
-        retrieved_evidence: list[RetrievedEvidenceItem],
-    ) -> LLMOutreachDraftResult:
-        evidence_block = self._format_evidence_block(retrieved_evidence)
-        prompt_messages = _OUTREACH_DRAFT_PROMPT_TEMPLATE.format_messages(
-            outreach_intent=outreach_intent,
-            strategy_json=strategy.model_dump_json(),
-            candidate_json=json.dumps(candidate_context, ensure_ascii=True, default=str),
-            company_json=json.dumps(company_context, ensure_ascii=True, default=str),
-            founder_json=json.dumps(founder_context, ensure_ascii=True, default=str),
-            evidence_block=evidence_block,
-        )
-        draft = self._generate_structured_json(
-            system_instruction=str(prompt_messages[0].content),
-            user_prompt=str(prompt_messages[1].content),
-            schema=StructuredOutreachEmail,
-            validation_error_detail="LLM output failed structured StructuredOutreachEmail validation.",
-        )
-        return LLMOutreachDraftResult(
-            draft=draft,
+        return LLMAssessmentResult(
+            assessment=assessment,
             provider_name=self.provider_name,
             model_name=self.model_name,
             data_origin="real",
