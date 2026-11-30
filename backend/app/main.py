@@ -13,7 +13,8 @@ from app.api.routes import (
     sources_router,
     workspace_router,
 )
-from app.core.config import ensure_storage_directories, get_settings
+from app.core.config import ensure_storage_directories, get_settings, resolve_sqlite_db_path
+from app.core.database import create_engine_from_url, engine, ensure_sqlite_wal_mode
 from app.providers.llm import LLMProviderError
 from app.providers.m4_base import M4ProviderError
 from app.schemas.run import ErrorResponse
@@ -46,6 +47,17 @@ def create_app() -> FastAPI:
     """Construct and configure the FastAPI application."""
     settings = get_settings()
     ensure_storage_directories(settings)
+
+    configured_db = resolve_sqlite_db_path(settings.database_url)
+    engine_db = resolve_sqlite_db_path(str(engine.url))
+    if configured_db is not None and configured_db == engine_db:
+        ensure_sqlite_wal_mode(engine, settings.database_url)
+    elif configured_db is not None:
+        startup_engine = create_engine_from_url(settings.database_url)
+        try:
+            ensure_sqlite_wal_mode(startup_engine, settings.database_url)
+        finally:
+            startup_engine.dispose()
 
     app = FastAPI(
         title=settings.app_name,

@@ -158,3 +158,84 @@ def test_ensure_storage_directories_validates_writability(tmp_path: Path, monkey
     with pytest.raises(RuntimeError, match="is not writable"):
         ensure_storage_directories(settings)
 
+
+def test_alembic_migrations_set_wal_mode_on_fresh_database(tmp_path: Path, monkeypatch) -> None:
+    import sqlite3
+
+    data_dir = tmp_path / "alembic_wal"
+    monkeypatch.setenv("FOUNDRY_DATA_DIR", str(data_dir))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("UPLOAD_DIR", raising=False)
+    get_settings.cache_clear()
+
+    backend_dir = Path(__file__).resolve().parents[1]
+    cfg = Config(str(backend_dir / "alembic.ini"))
+    cfg.set_main_option("script_location", str(backend_dir / "alembic"))
+
+    try:
+        command.upgrade(cfg, "head")
+        db_path = data_dir / "foundry.db"
+        assert db_path.exists()
+
+        conn = sqlite3.connect(db_path)
+        try:
+            mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            assert str(mode).lower() == "wal"
+        finally:
+            conn.close()
+    finally:
+        get_settings.cache_clear()
+
+
+def test_create_app_switches_existing_delete_mode_db_to_wal_and_preserves_data(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import sqlite3
+
+    data_dir = tmp_path / "existing_delete"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    db_path = data_dir / "foundry.db"
+
+    seed_conn = sqlite3.connect(db_path)
+    try:
+        seed_conn.execute("PRAGMA journal_mode=DELETE")
+        seed_conn.execute("CREATE TABLE existing_records (id INTEGER PRIMARY KEY, note TEXT NOT NULL)")
+        seed_conn.execute("INSERT INTO existing_records (id, note) VALUES (1, 'keep-me')")
+        seed_conn.commit()
+        assert str(seed_conn.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "delete"
+    finally:
+        seed_conn.close()
+
+    monkeypatch.setenv("FOUNDRY_DATA_DIR", str(data_dir))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("UPLOAD_DIR", raising=False)
+    get_settings.cache_clear()
+
+    try:
+        create_app()
+
+        verify_conn = sqlite3.connect(db_path)
+        try:
+            mode = verify_conn.execute("PRAGMA journal_mode").fetchone()[0]
+            row = verify_conn.execute("SELECT note FROM existing_records WHERE id = 1").fetchone()
+            assert str(mode).lower() == "wal"
+            assert row == ("keep-me",)
+        finally:
+            verify_conn.close()
+    finally:
+        get_settings.cache_clear()
+
+
+def test_in_memory_sqlite_unaffected_by_wal_configuration() -> None:
+    engine = create_engine_from_url("sqlite:///:memory:")
+    try:
+        with engine.connect() as conn:
+            journal_mode = conn.execute(text("PRAGMA journal_mode")).scalar_one()
+            foreign_keys = conn.execute(text("PRAGMA foreign_keys")).scalar_one()
+            busy_timeout = conn.execute(text("PRAGMA busy_timeout")).scalar_one()
+            assert str(journal_mode).lower() == "memory"
+            assert foreign_keys == 1
+            assert busy_timeout == 15000
+    finally:
+        engine.dispose()
+

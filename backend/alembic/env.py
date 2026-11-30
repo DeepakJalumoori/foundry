@@ -1,10 +1,10 @@
 from logging.config import fileConfig
 
 from alembic import context
-from sqlalchemy import engine_from_config, event, pool
+from sqlalchemy import engine_from_config, pool
 
 from app.core.config import ensure_storage_directories, get_settings
-from app.core.database import Base
+from app.core.database import Base, attach_sqlite_pragmas
 import app.models  # noqa: F401
 
 config = context.config
@@ -46,12 +46,7 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
 
-    if url.startswith("sqlite"):
-        @event.listens_for(connectable, "connect")
-        def _set_sqlite_pragma(dbapi_connection, _connection_record) -> None:
-            cursor = dbapi_connection.cursor()
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.close()
+    attach_sqlite_pragmas(connectable, url)
 
     with connectable.connect() as connection:
         context.configure(
